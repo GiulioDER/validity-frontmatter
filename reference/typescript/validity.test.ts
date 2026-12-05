@@ -1,8 +1,8 @@
 /**
  * Conformance tests for the Validity Frontmatter 1.1 TypeScript reference implementation.
  *
- * Vectors 1 to 11 (specification section 11.1) and 12 to 21 (section 11.2) are the
- * specification's own test vectors, verbatim. Any implementation in any language should
+ * Vectors 1 to 11 (specification section 11.1), 12 to 21 (section 11.2) and 22 to 24
+ * (section 11.3) are the specification's own test vectors, verbatim. Any implementation in any language should
  * reproduce them. Everything after them is implementation detail.
  *
  * Run:  node --experimental-strip-types --test validity.test.ts
@@ -208,6 +208,52 @@ test("an ambiguous reference produces no edge at all", () => {
   const graph = buildGraph(AMBIGUOUS_CORPUS);
   assert.equal(graph.claims.size, 0);
   assert.deepEqual([...graph.ambiguous].sort(), ["archive/policy.md", "notes/policy.md"]);
+});
+
+/* ------------------------------------------------------------------ *
+ * Specification test vectors, version 1.1 (section 11.3)
+ *
+ * A successor whose window cannot be read still supersedes its target (section 7.4).
+ * ------------------------------------------------------------------ */
+
+const UNREADABLE_SUCCESSORS: ValidityDocument[] = [
+  ["limits.md", "---\nvalid_from: 2026-01-01\n---\n"],
+  ["limits-v2.md", "---\nsupersedes: limits.md\nvalid_from: 2026-02-30\n---\n"],
+  ["terms.md", "---\nvalid_from: 2026-01-01\n---\n"],
+  ["terms-v2.md", "---\nsupersedes: terms\nvalid_from: 2026-12-01\nvalid_until: 2026-11-01\n---\n"],
+].map(([id, text]) => parseDocument(id, text).document);
+
+function expectUnreadable(id: string, verdict: Verdict, supersededBy: string | null = null) {
+  const results = evaluateAll(UNREADABLE_SUCCESSORS, { at: day("2026-12-05") });
+  const result = results.get(id);
+  assert.ok(result, `no such document: ${id}`);
+  assert.equal(result.verdict, verdict, `${id}: ${result.reason}`);
+  assert.equal(result.supersededBy, supersededBy);
+}
+
+test("vector 22: a successor with an unparseable bound still supersedes its target", () => {
+  expectUnreadable("limits.md", "superseded", "limits-v2.md");
+});
+
+test("vector 23: the edge does not make its declarer readable", () => {
+  expectUnreadable("limits-v2.md", "invalid_metadata");
+});
+
+test("vector 24: a successor with an empty window still supersedes its target", () => {
+  expectUnreadable("terms.md", "superseded", "terms-v2.md");
+});
+
+test("supersedes is read on every invalid path", () => {
+  const cases = [
+    "valid_from: last tuesday",
+    "valid_until: 2026-02-30",
+    "valid_from: 2026-12-01\nvalid_until: 2026-11-01",
+  ];
+  for (const lines of cases) {
+    const properties = readValidity(`---\nsupersedes: old.md\n${lines}\n---\n`);
+    assert.notEqual(properties.invalid, null, lines);
+    assert.deepEqual(properties.supersedes, ["old.md"], lines);
+  }
 });
 
 /* ------------------------------------------------------------------ *

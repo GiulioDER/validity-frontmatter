@@ -45,7 +45,7 @@ export interface ValidityProperties {
   /**
    * Non-null when a declared property could not be parsed, or when the declared window is
    * empty. A document carrying this MUST evaluate to `invalid_metadata`, and the string is
-   * the human-readable reason.
+   * the human-readable reason. It never empties `supersedes` (specification section 7.4).
    */
   invalid: string | null;
 }
@@ -336,27 +336,12 @@ export function parseValidityDate(value: string, end = false): Date {
   return new Date(wallClock.getTime() - offset);
 }
 
-/**
- * Read the three validity properties out of a document's raw text.
- *
- * A document with no frontmatter block, or a block declaring none of the three keys, is
- * unconstrained. That is the normal case and is never an error.
- *
- * A malformed date, or a window whose start is after its end, sets `invalid`. The caller does
- * not have to check it: `evaluate` reports `invalid_metadata` for any document carrying one.
- */
-export function readValidity(text: string): ValidityProperties {
-  const unconstrained: ValidityProperties = {
-    validFrom: null,
-    validUntil: null,
-    supersedes: [],
-    invalid: null,
-  };
+/** The validity window of one document: its two bounds, or the reason it cannot be read. */
+type ValidityWindow = Omit<ValidityProperties, "supersedes">;
 
-  const span = frontmatterSpan(text);
-  if (span === null) return unconstrained;
-
-  const mapping = parseMapping(text.split("\n").slice(1, span));
+/** Read `valid_from` and `valid_until` from a parsed mapping. Never throws. */
+function readWindow(mapping: Map<string, string[]>): ValidityWindow {
+  const unbounded = { validFrom: null, validUntil: null };
 
   let validFrom: Date | null = null;
   let validUntil: Date | null = null;
@@ -367,29 +352,46 @@ export function readValidity(text: string): ValidityProperties {
   try {
     if (rawFrom !== undefined) validFrom = parseValidityDate(rawFrom, false);
   } catch (err) {
-    return { ...unconstrained, invalid: `bad valid_from: ${(err as Error).message}` };
+    return { ...unbounded, invalid: `bad valid_from: ${(err as Error).message}` };
   }
   try {
     if (rawUntil !== undefined) validUntil = parseValidityDate(rawUntil, true);
   } catch (err) {
-    return { ...unconstrained, invalid: `bad valid_until: ${(err as Error).message}` };
+    return { ...unbounded, invalid: `bad valid_until: ${(err as Error).message}` };
   }
 
   if (validFrom !== null && validUntil !== null && validFrom.getTime() > validUntil.getTime()) {
     return {
       validFrom,
       validUntil,
-      supersedes: [],
       invalid: "empty validity window: valid_from is after valid_until",
     };
   }
 
-  return {
-    validFrom,
-    validUntil,
-    supersedes: mapping.get("supersedes") ?? [],
-    invalid: null,
-  };
+  return { validFrom, validUntil, invalid: null };
+}
+
+/**
+ * Read the three validity properties out of a document's raw text.
+ *
+ * A document with no frontmatter block, or a block declaring none of the three keys, is
+ * unconstrained. That is the normal case and is never an error.
+ *
+ * A malformed date, or a window whose start is after its end, sets `invalid`. The caller does
+ * not have to check it: `evaluate` reports `invalid_metadata` for any document carrying one.
+ *
+ * `supersedes` is read whether or not the window can be (specification section 7.4). An
+ * unreadable window decides the declaring document's own verdict and nothing else, so the
+ * document it replaces is still reported `superseded` rather than served as `ok`.
+ */
+export function readValidity(text: string): ValidityProperties {
+  const span = frontmatterSpan(text);
+  if (span === null) {
+    return { validFrom: null, validUntil: null, supersedes: [], invalid: null };
+  }
+
+  const mapping = parseMapping(text.split("\n").slice(1, span));
+  return { ...readWindow(mapping), supersedes: mapping.get("supersedes") ?? [] };
 }
 
 /** Convenience: read validity and return the body with the frontmatter block removed. */

@@ -53,7 +53,9 @@ readValidity(text: string): ValidityProperties
 ```
 The three properties, parsed. A document with no block, or a block declaring none of the three
 keys, is unconstrained and returns nulls with `invalid: null`. That is the normal case, never an
-error. A malformed date or an empty window sets `invalid` to a human-readable reason.
+error. A malformed date or an empty window sets `invalid` to a human-readable reason. It never
+empties `supersedes`: the declarations are read whether or not the window can be, so the document
+being replaced is still reported `superseded` (spec section 7.4).
 
 ```ts
 parseDocument(id: string, text: string, recordedAt?: Date | null):
@@ -184,7 +186,7 @@ is repeating the key.
 
 ## Tests
 
-54 tests, including all twenty-one of the specification's own test vectors.
+58 tests, including all twenty-four of the specification's own test vectors.
 
 ```bash
 node --experimental-strip-types --test validity.test.ts
@@ -197,10 +199,10 @@ npx tsx --test validity.test.ts
 ```
 
 The spec vectors are the first blocks of the test file and are marked as such: 1 to 11 from
-version 1.0, 12 to 21 from version 1.1. Any implementation in any language should reproduce them;
+version 1.0, 12 to 24 from version 1.1. Any implementation in any language should reproduce them;
 they are the portable part.
 
-Verified passing on Node v22.11.0 on 2026-12-05: 54 tests, 54 passing.
+Verified passing on Node v22.11.0 on 2026-12-05: 58 tests, 58 passing.
 
 ### Red proof
 
@@ -208,8 +210,8 @@ Verified passing on Node v22.11.0 on 2026-12-05: 54 tests, 54 passing.
 node --experimental-strip-types red-proof.ts
 ```
 
-Every test added for version 1.1 (the ten vectors and six tests of the instant grammar) is shown to
-fail for the defect it guards. [`red-proof.ts`](red-proof.ts) applies one plausible mutation per
+Every test added for version 1.1 (the thirteen vectors, six tests of the instant grammar and one of
+the edges of an unreadable document) is shown to fail for the defect it guards. [`red-proof.ts`](red-proof.ts) applies one plausible mutation per
 test to a temporary copy of `validity.ts`, runs that test alone, and requires it to fail on an
 assertion; it first requires every one of them to pass unmutated. CI runs it on every push.
 
@@ -225,6 +227,10 @@ assertion; it first requires every one of them to pass unmutated. CI runs it on 
 | vector 19 | an instant end is read as the end of its written date |
 | vector 20 | the offset is dropped, so the bounds order by wall clock |
 | vector 21 | the window is compared on the written text, not on instants |
+| vector 22 | `supersedes` is dropped when the window cannot be read, as in 1.0 |
+| vector 23 | an unparseable `valid_from` is ignored as if undeclared |
+| vector 24 | `supersedes` is dropped when the window is empty, as in 1.0 |
+| `supersedes` on every invalid path | `supersedes` is dropped when the window cannot be read |
 | fraction length and `-00:00` | a short fraction is read as whole milliseconds |
 | finer fraction never widens | a start is truncated |
 | crossing a day in UTC | the offset moves the clock but the written date is kept |
@@ -232,8 +238,9 @@ assertion; it first requires every one of them to pass unmutated. CI runs it on 
 | refusal names the offset | a date-time without an offset gets the generic refusal |
 | quoted instant | double quotes are not unwrapped |
 
-Verified on Node v22.11.0 on 2026-12-05: 16 of 16 proofs hold. A control run with one mutation
-replaced by a no-op reported that proof as not red (15 of 16).
+Verified on Node v22.11.0 on 2026-12-05: 20 of 20 proofs hold. A control run with one mutation
+replaced by a no-op reported that proof as not red (16 proofs: 15 of 16; 20 proofs, vector 22 as
+the no-op: 19 of 20).
 
 ### Typecheck
 
@@ -270,3 +277,8 @@ For the version 1.1 instant form, RE-call's reader (`recall.frontmatter.parse_bo
 11.2, and refuses the same two (checked 2026-12-05). It accepts more spellings than spec section
 5.4 does, for example `+0100` and a space in place of `T`. A document using one of them is read by
 RE-call and is `invalid_metadata` here. This file follows the specification.
+
+RE-call keeps the `supersedes` edges of a document whose window cannot be read, as spec section 7.4
+requires: `recall.supersession.parse_window` reads such a window as unknown, and an unknown window
+lets the edge apply at every instant (checked on RE-call `master` at `e1060f350`, 2026-12-05, and
+pinned there by `test_w5_a_successor_whose_window_cannot_be_read_still_hides`).
