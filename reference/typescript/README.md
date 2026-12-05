@@ -270,7 +270,8 @@ npm run typecheck:test
 ambient types at all. `tsconfig.test.json` extends it and adds `validity.test.ts` and
 `red-proof.ts`, which import Node built-in modules (`node:test`, `node:assert`, `node:fs` and
 others), so it needs `@types/node`, the one devDependency, which never reaches a consumer of
-`validity.ts`. CI runs both checks.
+`validity.ts`. CI runs both checks. `tsconfig.json` sets `"types": []`, so an installed
+`@types/node` cannot let `validity.ts` use a Node global such as `process`.
 
 Verified 2026-12-05 with TypeScript 5.7.3 and `@types/node` 22.20.7: both checks clean. A
 deliberate type error appended to `validity.test.ts` failed the test check with TS2322 while
