@@ -1,14 +1,14 @@
 /**
- * Validity Frontmatter 1.1: TypeScript reference implementation.
+ * Validity Frontmatter 2.0: TypeScript reference implementation.
  *
- * Spec: ../../spec/1.1.md
+ * Spec: ../../spec/2.0.md
  * License: MIT. Copy this file into your project; there is nothing to install.
  *
  * Zero dependencies. No Node APIs, no filesystem, no clock reads except the caller's own.
  * Every function here is pure, so this runs unchanged in a browser, in Electron, in an
  * Obsidian plugin (desktop and mobile alike), in a service worker, or under Node.
  *
- * Conformance: version 1.1, Level 3 (bi-temporal evaluator). Levels 1 and 2 are the same code
+ * Conformance: version 2.0, Level 3 (bi-temporal evaluator). Levels 1 and 2 are the same code
  * paths with `recordedAt` and `knownAsOf` left unset.
  *
  * Two choices the specification leaves to the implementation, both documented in the README:
@@ -17,7 +17,7 @@
  *      requires, a finer fraction never widens a window: a calendar `valid_until` closes at
  *      23:59:59.999, an instant start rounds up and an instant end rounds down.
  *   2. Fan-in among undated claims is broken by sorting on document id, which the spec leaves
- *      to the implementation and requires it to document. See `pickClaim`.
+ *      to the implementation and requires it to document. See `preferClaim`.
  */
 
 /* ------------------------------------------------------------------ *
@@ -83,7 +83,12 @@ export interface SupersessionGraph {
   dangling: Array<{ from: string; reference: string }>;
   /** Self-references, which are always an authoring mistake (section 6.3). */
   selfClaims: Array<{ from: string; reference: string }>;
+  /** document id -> its own window, which decides when it may replace another (section 9.3). */
+  windows: Map<string, ValidityWindow>;
 }
+
+/** A document's window as read: both bounds, and why it cannot be read, if it cannot. */
+export type ValidityWindow = Omit<ValidityProperties, "supersedes">;
 
 export interface EvaluateOptions {
   /** Evaluation instant (valid time). Defaults to the moment of the call. */
@@ -389,9 +394,6 @@ export function parseValidityDate(value: string, end = false): Date {
   return new Date(wallClock - offset);
 }
 
-/** The validity window of one document: its two bounds, or the reason it cannot be read. */
-type ValidityWindow = Omit<ValidityProperties, "supersedes">;
-
 /** Read `valid_from` and `valid_until` from a parsed mapping. Never throws. */
 function readWindow(mapping: Map<string, string[]>): ValidityWindow {
   const unbounded = { validFrom: null, validUntil: null };
@@ -510,8 +512,11 @@ export function buildGraph(documents: readonly ValidityDocument[]): Supersession
   const ambiguous = new Set<string>();
   const dangling: Array<{ from: string; reference: string }> = [];
   const selfClaims: Array<{ from: string; reference: string }> = [];
+  const windows = new Map<string, ValidityWindow>();
 
   for (const doc of documents) {
+    const { validFrom, validUntil, invalid } = doc.validity;
+    windows.set(doc.id, { validFrom, validUntil, invalid });
     for (const reference of doc.validity.supersedes) {
       const matches = byKey.get(resolutionKey(reference)) ?? [];
 
@@ -539,80 +544,125 @@ export function buildGraph(documents: readonly ValidityDocument[]): Supersession
     }
   }
 
-  return { claims, ambiguous, dangling, selfClaims };
+  return { claims, ambiguous, dangling, selfClaims, windows };
 }
 
 /**
- * Choose one claim where several documents supersede the same target (section 7.3).
+ * Order the claims on one target (section 7.3), the preferred first.
  *
  * The specification requires an implementation that reduces to a single successor to document
- * its rule. This one is: **among eligible claims, the latest asserted wins; an undated claim
- * loses to any dated one; ties and all-undated sets are broken by document id ascending, so
- * the result is deterministic.**
+ * its rule. This one is: **among eligible claims, the latest asserted is preferred; an undated
+ * claim loses to any dated one; ties and all-undated sets are broken by document id ascending,
+ * so the result is deterministic.** The chain follows the preferred claim at each step; the
+ * others are searched, in this order, only under the window rule (see `terminalSuccessor`).
  *
  * Undated losing to dated is deliberate. An undated claim still APPLIES (section 8.3), it just
  * carries no evidence about recency, so it should not displace a claim that does.
  */
-function pickClaim(candidates: readonly Claim[]): Claim {
-  return candidates.reduce((best, candidate) => {
-    const a = candidate.assertedAt;
-    const b = best.assertedAt;
-    if (a !== null && b === null) return candidate;
-    if (a === null && b !== null) return best;
-    if (a !== null && b !== null && a.getTime() !== b.getTime()) {
-      return a.getTime() > b.getTime() ? candidate : best;
-    }
-    return candidate.by < best.by ? candidate : best;
-  });
+function preferClaim(a: Claim, b: Claim): number {
+  const x = a.assertedAt;
+  const y = b.assertedAt;
+  if (x !== null && y === null) return -1;
+  if (x === null && y !== null) return 1;
+  if (x !== null && y !== null && x.getTime() !== y.getTime()) return y.getTime() - x.getTime();
+  return a.by < b.by ? -1 : a.by > b.by ? 1 : 0;
 }
 
-/** One step along the chain, honouring the knowledge instant if there is one. */
-function step(id: string, graph: SupersessionGraph, knownAsOf: Date | null): string | null {
-  const candidates = graph.claims.get(id);
-  if (!candidates || candidates.length === 0) return null;
-
-  // An edge with no recorded assertion time applies unconditionally. That is the inverse of
-  // the rule for a document with no recorded write time, and deliberately so: both fail
-  // closed. Ignoring an undated edge would serve a memory the corpus marks as stale, while
-  // hiding an undated document would silently empty results for corpora predating the record.
+/**
+ * The claims on `id` that exist at the knowledge instant, the preferred one first.
+ *
+ * An edge with no recorded assertion time applies unconditionally. That is the inverse of the
+ * rule for a document with no recorded write time, and deliberately so: both fail closed.
+ * Ignoring an undated edge would serve a memory the corpus marks as stale, while hiding an
+ * undated document would silently empty results for corpora predating the record.
+ */
+function claimsOn(id: string, graph: SupersessionGraph, knownAsOf: Date | null): string[] {
+  const candidates = graph.claims.get(id) ?? [];
   const eligible =
     knownAsOf === null
       ? candidates
       : candidates.filter(
           (c) => c.assertedAt === null || c.assertedAt.getTime() <= knownAsOf.getTime(),
         );
-
-  if (eligible.length === 0) return null;
-  return pickClaim(eligible).by;
+  return [...eligible].sort(preferClaim).map((c) => c.by);
 }
 
 /**
- * Terminal successor of `id`, or null when it has none.
+ * Whether the window of document `id` holds at `at` (section 9.3). A window that cannot be read,
+ * or is empty, holds at every instant, so the edges its document declares still apply
+ * (section 7.4). So does the window of a document the graph does not know.
+ */
+function windowHolds(id: string, graph: SupersessionGraph, at: Date): boolean {
+  const window = graph.windows.get(id);
+  if (window === undefined || window.invalid !== null) return true;
+  const t = at.getTime();
+  return (
+    (window.validFrom === null || window.validFrom.getTime() <= t) &&
+    (window.validUntil === null || t <= window.validUntil.getTime())
+  );
+}
+
+/**
+ * The successor that replaces `id`, or null when none does.
  *
- * The filter is applied per STEP rather than to the final answer. In a chain a -> b -> c where
- * only the first edge predates the knowledge instant, the answer is `b`. Gating the terminal
+ * With `at`, the successor window rule of section 9.3: a successor replaces `id` only while its
+ * own window holds at `at`. The chain of preferred claims is followed through every member,
+ * whatever its window, and the DEEPEST member whose window holds is the answer, or for a cycle
+ * the first one in walk order. When no member of that chain holds, every other claimant reachable
+ * from `id` is searched, breadth first, and the deepest one whose window holds is the answer,
+ * preferred claims first among equals. Without `at`, every window holds, which is the 1.0 rule:
+ * the chain's terminal successor, or for a cycle the direct successor.
+ *
+ * The knowledge instant filters edges per STEP rather than the final answer. In a chain
+ * a -> b -> c where only the first edge predates it, the answer is `b`. Gating the terminal
  * successor instead would answer `c`, a document that had not yet superseded anything.
- *
- * A cycle cannot loop: the walk stops on the first revisit and the cycle member resolves to its
- * direct successor.
  */
 export function terminalSuccessor(
   id: string,
   graph: SupersessionGraph,
   knownAsOf: Date | null = null,
+  at: Date | null = null,
 ): string | null {
-  const first = step(id, graph, knownAsOf);
-  if (first === null) return null;
+  const holds = (member: string) => at === null || windowHolds(member, graph, at);
 
-  const seen = new Set<string>([id, first]);
-  let current = first;
-  for (;;) {
-    const next = step(current, graph, knownAsOf);
-    if (next === null) return current;
-    if (seen.has(next)) return first; // cycle: fall back to the direct successor
+  const chain: string[] = [];
+  const seen = new Set<string>([id]);
+  let cycle = false;
+  for (let current = id; ; ) {
+    const next = claimsOn(current, graph, knownAsOf)[0];
+    if (next === undefined) break;
+    if (seen.has(next)) {
+      cycle = true;
+      break;
+    }
+    chain.push(next);
     seen.add(next);
     current = next;
   }
+
+  const order = cycle ? chain : [...chain].reverse();
+  const member = order.find(holds);
+  if (member !== undefined) return member;
+
+  // No member of the followed chain holds. Another claimant may (fan-in, section 9.3).
+  const visited = new Set<string>([id]);
+  let frontier = [id];
+  let deepest: string | null = null;
+  while (frontier.length > 0) {
+    const following: string[] = [];
+    let found: string | null = null;
+    for (const node of frontier) {
+      for (const claimant of claimsOn(node, graph, knownAsOf)) {
+        if (visited.has(claimant)) continue;
+        visited.add(claimant);
+        following.push(claimant);
+        if (found === null && holds(claimant)) found = claimant;
+      }
+    }
+    if (found !== null) deepest = found;
+    frontier = following;
+  }
+  return deepest;
 }
 
 /* ------------------------------------------------------------------ *
@@ -670,7 +720,7 @@ export function evaluate(
     };
   }
 
-  const successor = terminalSuccessor(document.id, graph, knownAsOf);
+  const successor = terminalSuccessor(document.id, graph, knownAsOf, at);
   if (successor !== null) {
     return {
       verdict: "superseded",

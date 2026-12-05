@@ -1,5 +1,5 @@
 /**
- * Red proof for the version 1.1 tests: each one is shown to fail for the defect it guards.
+ * Red proof for the version 2.0 tests: each one is shown to fail for the defect it guards.
  *
  * For every entry below, this copies validity.ts and validity.test.ts into a temporary folder,
  * applies one plausible mutation to validity.ts (one or more edits, each of which must match
@@ -38,7 +38,7 @@ const SEPARATORS = 'new Set(["T", "t", " "])';
 const END_OF_DAY = "hour === 24 && minute === 0 && second === 0 && !/[1-9]/.test(fraction)";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const spec = join(here, "..", "..", "spec", "1.1.md");
+const spec = join(here, "..", "..", "spec", "2.0.md");
 
 /** Bound value vector ids by value, read from section 11.4 so a renumbering cannot strand a proof. */
 const BOUND_IDS = new Map<string, string>();
@@ -540,6 +540,95 @@ const MUTATIONS: Mutation[] = [
     edits: [
       ["return { ...unbounded, invalid: `bad valid_from: ${(err as Error).message}` };", "return { ...unbounded, invalid: null };"],
     ],
+  },
+
+  {
+    test: "vector 22: a successor with an unparseable bound still supersedes its target",
+    symbol: "windowHolds",
+    defect: "a window that cannot be read never holds, so its edges stop applying",
+    edits: [
+      [
+        "if (window === undefined || window.invalid !== null) return true;",
+        "if (window === undefined) return true; if (window.invalid !== null) return false;",
+      ],
+    ],
+    also: ["vector 24: a successor with an empty window still supersedes its target"],
+  },
+
+  /* Section 11.5 vectors and other tests of the successor window rule */
+  {
+    test: "vector 25: a successor that is not yet valid leaves its target current",
+    symbol: "windowHolds",
+    defect: "a successor's valid_from is ignored, so it applies before it starts",
+    edits: [["(window.validFrom === null || window.validFrom.getTime() <= t)", "true"]],
+  },
+  {
+    test: "vector 26: a successor that has expired gives its target back",
+    symbol: "windowHolds",
+    defect: "a successor's valid_until is ignored, so it applies after it ends",
+    edits: [["(window.validUntil === null || t <= window.validUntil.getTime())", "true"]],
+  },
+  {
+    test: "vector 27: a chain is followed through an expired middle",
+    symbol: "terminalSuccessor",
+    defect: "the walk stops at a member whose window does not hold",
+    edits: [
+      ["if (next === undefined) break;", "if (next === undefined || !holds(next)) break;"],
+      ["if (visited.has(claimant)) continue;", "if (visited.has(claimant) || !holds(claimant)) continue;"],
+    ],
+  },
+  {
+    test: "vector 28: an expired middle is itself superseded by the valid end",
+    symbol: "terminalSuccessor",
+    defect: "the target's own window is read instead of the successor's",
+    edits: [["windowHolds(member, graph, at)", "windowHolds(id, graph, at)"]],
+  },
+  {
+    test: "vector 29: the deepest member whose window holds is the successor",
+    symbol: "terminalSuccessor",
+    defect: "a holding member decides the verdict but the terminal successor is named",
+    edits: [["const member = order.find(holds);", "const member = order.find(holds) === undefined ? undefined : order[0];"]],
+  },
+  {
+    test: "vector 30: a successor starting one millisecond later does not yet apply",
+    symbol: "windowHolds",
+    defect: "a successor's instant start is cut to its UTC day",
+    edits: [["window.validFrom.getTime() <= t", "Math.floor(window.validFrom.getTime() / DAY) * DAY <= t"]],
+  },
+  {
+    test: "vector 31: a successor's instant start is inclusive",
+    symbol: "windowHolds",
+    defect: "a successor's start is exclusive",
+    edits: [["window.validFrom.getTime() <= t", "window.validFrom.getTime() < t"]],
+  },
+  {
+    test: "vector 32: a valid claimant applies when the followed claim has expired",
+    symbol: "terminalSuccessor",
+    defect: "only the followed chain is searched, so a valid claimant off it is ignored",
+    edits: [["let frontier = [id];", "let frontier: string[] = [];"]],
+  },
+  {
+    test: "a target keeps its own verdict when no successor's window holds",
+    symbol: "evaluate",
+    defect: "with no successor whose window holds, the 1.0 terminal successor is reported",
+    edits: [
+      [
+        "terminalSuccessor(document.id, graph, knownAsOf, at);",
+        "terminalSuccessor(document.id, graph, knownAsOf, at) ?? terminalSuccessor(document.id, graph, knownAsOf);",
+      ],
+    ],
+  },
+  {
+    test: "in a cycle the first member in walk order whose window holds is the successor",
+    symbol: "terminalSuccessor",
+    defect: "a cycle is searched from its end, like a chain",
+    edits: [["const order = cycle ? chain : [...chain].reverse();", "const order = [...chain].reverse();"]],
+  },
+  {
+    test: "without an evaluation instant every window holds, as in 1.0",
+    symbol: "terminalSuccessor",
+    defect: "a missing evaluation instant is read as the epoch",
+    edits: [["at === null || windowHolds(member, graph, at)", "windowHolds(member, graph, at ?? new Date(0))"]],
   },
 
   /* Other tests of the instant grammar */

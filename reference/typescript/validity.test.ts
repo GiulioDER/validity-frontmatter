@@ -1,5 +1,5 @@
 /**
- * Conformance tests for the Validity Frontmatter 1.1 TypeScript reference implementation.
+ * Conformance tests for the Validity Frontmatter 2.0 TypeScript reference implementation.
  *
  * Vectors 1 to 11 (specification section 11.1), 12 to 21 (section 11.2) and 22 to 24
  * (section 11.3) are the specification's own test vectors, verbatim, and the bound value vectors B1 to B66 are read from section 11.4. Any implementation in any language should
@@ -122,7 +122,7 @@ test("vectors 10 and 11: every candidate of an ambiguous reference is marked", (
 });
 
 /* ------------------------------------------------------------------ *
- * Specification test vectors, version 1.1 (section 11.2)
+ * Specification test vectors, version 2.0 (section 11.2)
  *
  * One document per behaviour, each evaluated alone. Every vector's red proof, a mutation of the
  * parser under which its assertion fails, is listed in red-proof.ts and run by
@@ -212,7 +212,7 @@ test("an ambiguous reference produces no edge at all", () => {
 });
 
 /* ------------------------------------------------------------------ *
- * Specification test vectors, version 1.1 (section 11.3)
+ * Specification test vectors, version 2.0 (section 11.3)
  *
  * A successor whose window cannot be read still supersedes its target (section 7.4).
  * ------------------------------------------------------------------ */
@@ -255,6 +255,104 @@ test("supersedes is read on every invalid path", () => {
     assert.notEqual(properties.invalid, null, lines);
     assert.deepEqual(properties.supersedes, ["old.md"], lines);
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * Specification test vectors, version 2.0 (section 11.5)
+ *
+ * A successor supersedes its target only while its own window holds (section 9.3).
+ * ------------------------------------------------------------------ */
+
+const WINDOWED_SUCCESSORS: ValidityDocument[] = [
+  ["fees.md", "---\nvalid_from: 2026-01-01\n---\n"],
+  ["fees-v2.md", "---\nsupersedes: fees\nvalid_from: 2027-01-01\n---\n"],
+  ["promo.md", "---\nvalid_from: 2026-01-01\n---\n"],
+  ["promo-v2.md", "---\nsupersedes: promo\nvalid_from: 2026-03-01\nvalid_until: 2026-06-30\n---\n"],
+  ["rota.md", "rota, no frontmatter\n"],
+  ["rota-v2.md", "---\nsupersedes: rota\nvalid_until: 2026-11-30\n---\n"],
+  ["rota-v3.md", "---\nsupersedes: rota-v2\nvalid_from: 2026-12-01\n---\n"],
+  ["memo.md", "memo, no frontmatter\n"],
+  ["memo-v2.md", "---\nsupersedes: memo\nvalid_from: 2026-06-01\n---\n"],
+  ["memo-v3.md", "---\nsupersedes: memo-v2\nvalid_until: 2026-09-30\n---\n"],
+  ["freeze.md", "freeze, no frontmatter\n"],
+  ["freeze-v2.md", "---\nsupersedes: freeze\nvalid_from: 2026-12-05T12:00:00.001Z\n---\n"],
+  ["rule.md", "rule, no frontmatter\n"],
+  ["rule-a.md", "---\nsupersedes: rule\nvalid_until: 2026-06-30\n---\n"],
+  ["rule-b.md", "---\nsupersedes: rule\n---\n"],
+].map(([id, text]) => parseDocument(id, text).document);
+
+function expectWindowed(
+  id: string,
+  at: string,
+  verdict: Verdict,
+  supersededBy: string | null = null,
+) {
+  const result = evaluateAll(WINDOWED_SUCCESSORS, { at: new Date(at) }).get(id);
+  assert.ok(result, `no such document: ${id}`);
+  assert.equal(result.verdict, verdict, `${id}: ${result.reason}`);
+  assert.equal(result.supersededBy, supersededBy);
+}
+
+test("vector 25: a successor that is not yet valid leaves its target current", () => {
+  expectWindowed("fees.md", "2026-12-05T12:00:00Z", "ok");
+});
+
+test("vector 26: a successor that has expired gives its target back", () => {
+  expectWindowed("promo.md", "2026-12-05T12:00:00Z", "ok");
+});
+
+test("vector 27: a chain is followed through an expired middle", () => {
+  expectWindowed("rota.md", "2026-12-05T12:00:00Z", "superseded", "rota-v3.md");
+});
+
+test("vector 28: an expired middle is itself superseded by the valid end", () => {
+  expectWindowed("rota-v2.md", "2026-12-05T12:00:00Z", "superseded", "rota-v3.md");
+});
+
+test("vector 29: the deepest member whose window holds is the successor", () => {
+  expectWindowed("memo.md", "2026-12-05T12:00:00Z", "superseded", "memo-v2.md");
+});
+
+test("vector 30: a successor starting one millisecond later does not yet apply", () => {
+  expectWindowed("freeze.md", "2026-12-05T12:00:00Z", "ok");
+});
+
+test("vector 31: a successor's instant start is inclusive", () => {
+  expectWindowed("freeze.md", "2026-12-05T12:00:00.001Z", "superseded", "freeze-v2.md");
+});
+
+test("vector 32: a valid claimant applies when the followed claim has expired", () => {
+  expectWindowed("rule.md", "2026-12-05T12:00:00Z", "superseded", "rule-b.md");
+});
+
+test("a target keeps its own verdict when no successor's window holds", () => {
+  const corpus = [
+    ["old.md", "---\nvalid_until: 2026-06-30\n---\n"],
+    ["new.md", "---\nsupersedes: old\nvalid_from: 2027-01-01\n---\n"],
+  ].map(([id, text]) => parseDocument(id, text).document);
+  const result = evaluateAll(corpus, { at: day("2026-12-05") }).get("old.md");
+  assert.equal(result?.verdict, "expired");
+  assert.equal(result?.supersededBy, null);
+});
+
+test("in a cycle the first member in walk order whose window holds is the successor", () => {
+  // Walking from x: y (expired), z, w, then x again. First in walk order whose window holds: z.
+  const corpus = [
+    ["x.md", "---\nsupersedes: w\n---\n"],
+    ["y.md", "---\nsupersedes: x\nvalid_until: 2026-06-30\n---\n"],
+    ["z.md", "---\nsupersedes: y\n---\n"],
+    ["w.md", "---\nsupersedes: z\n---\n"],
+  ].map(([id, text]) => parseDocument(id, text).document);
+  const graph = buildGraph(corpus);
+  assert.equal(terminalSuccessor("x.md", graph, null, day("2026-12-05")), "z.md");
+  assert.equal(terminalSuccessor("x.md", graph), "y.md");
+});
+
+test("without an evaluation instant every window holds, as in 1.0", () => {
+  const graph = buildGraph(WINDOWED_SUCCESSORS);
+  assert.equal(terminalSuccessor("fees.md", graph), "fees-v2.md");
+  assert.equal(terminalSuccessor("memo.md", graph), "memo-v3.md");
+  assert.equal(terminalSuccessor("rule.md", graph), "rule-a.md");
 });
 
 /* ------------------------------------------------------------------ *
@@ -415,7 +513,7 @@ test("an instant may cross into another day, month or year in UTC", () => {
  * VALIDITY_SPEC overrides the path, for red-proof.ts, which runs this file from a copy.
  * ------------------------------------------------------------------ */
 
-const SPEC_PATH = process.env.VALIDITY_SPEC ?? new URL("../../spec/1.1.md", import.meta.url);
+const SPEC_PATH = process.env.VALIDITY_SPEC ?? new URL("../../spec/2.0.md", import.meta.url);
 
 interface BoundVector {
   id: string;

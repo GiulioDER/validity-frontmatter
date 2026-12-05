@@ -1,14 +1,14 @@
 # Validity Frontmatter, TypeScript reference implementation
 
 A complete, dependency-free implementation of
-[Validity Frontmatter 1.1](../../spec/1.1.md), in one file.
+[Validity Frontmatter 2.0](../../spec/2.0.md), in one file.
 
 **MIT licensed.** Copy [`validity.ts`](validity.ts) into your project. There is nothing to install,
 nothing to configure, and no build step required beyond whatever already compiles your TypeScript.
 
 | | |
 |---|---|
-| **Conformance** | Version 1.1, Level 3 (bi-temporal evaluator) |
+| **Conformance** | Version 2.0, Level 3 (bi-temporal evaluator) |
 | **Dependencies** | None |
 | **Runtime requirements** | None. No Node APIs, no filesystem, no globals beyond `Date`, `Map` and `Set`. |
 | **Runs in** | Browser, Electron, Node, Deno, Bun, service worker, Obsidian desktop **and** Obsidian mobile |
@@ -83,10 +83,22 @@ every value that names no real date and time, such as `2026-02-30` or `2025-W53-
 ```ts
 resolutionKey(reference: string): string
 buildGraph(documents: readonly ValidityDocument[]): SupersessionGraph
-terminalSuccessor(id: string, graph: SupersessionGraph, knownAsOf?: Date | null): string | null
+terminalSuccessor(
+  id: string,
+  graph: SupersessionGraph,
+  knownAsOf?: Date | null,
+  at?: Date | null,
+): string | null
 ```
 
-`buildGraph` returns `claims`, plus three diagnostic collections worth surfacing to the author:
+`terminalSuccessor` answers which document replaces `id`. With `at`, it applies the successor
+window rule of spec section 9.3: a successor replaces `id` only while its own window holds at `at`,
+the deepest such member of the chain is named, and a claimant off the followed chain is searched
+when no member of it holds. Without `at` every window holds, which is the 1.0 answer. `evaluate`
+always passes its evaluation instant.
+
+`buildGraph` returns `claims` and `windows` (each document's own window, which the window rule
+reads), plus three diagnostic collections worth surfacing to the author:
 
 - **`ambiguous`** — document ids targeted by a reference that matches more than one document.
   Every candidate is marked, and no edge is created. The implementation never guesses.
@@ -188,7 +200,7 @@ is repeating the key.
 
 ## Tests
 
-124 tests, including all ninety of the specification's own test vectors.
+135 tests, including all ninety-eight of the specification's own test vectors.
 
 ```bash
 node --experimental-strip-types --test validity.test.ts
@@ -201,12 +213,12 @@ npx tsx --test validity.test.ts
 ```
 
 The spec vectors are marked as such in the test file: 1 to 11 from version 1.0, 12 to 24 from
-version 1.1, and the bound value vectors B1 to B66. The B rows are read from section 11.4 of
-[the specification](../../spec/1.1.md) at run time, so the table and this file cannot drift apart;
+version 2.0 with 25 to 32 among them, and the bound value vectors B1 to B66. The B rows are read from section 11.4 of
+[the specification](../../spec/2.0.md) at run time, so the table and this file cannot drift apart;
 `VALIDITY_SPEC` overrides the path. Any implementation in any language should reproduce all of them;
 they are the portable part.
 
-Verified passing on Node v22.11.0 on 2026-12-05: 124 tests, 124 passing.
+Verified passing on Node v22.11.0 on 2026-12-05: 135 tests, 135 passing.
 
 ### Red proof
 
@@ -214,15 +226,15 @@ Verified passing on Node v22.11.0 on 2026-12-05: 124 tests, 124 passing.
 node --experimental-strip-types red-proof.ts
 ```
 
-Every test added for version 1.1 is shown to fail for the defect it guards: vectors 12 to 24,
-each of the 66 bound value vectors, the tests of the instant grammar, and the test that `supersedes`
-is read on every invalid path. [`red-proof.ts`](red-proof.ts) applies a plausible mutation of the
+Every test added for version 2.0 is shown to fail for the defect it guards: vectors 12 to 32,
+each of the 66 bound value vectors, the tests of the instant grammar and of the successor window
+rule, and the test that `supersedes` is read on every invalid path. [`red-proof.ts`](red-proof.ts) applies a plausible mutation of the
 reader to a temporary copy of `validity.ts`, runs each test it names alone, and requires that test
 to fail on an assertion; it first requires the whole suite to pass unmutated. Each mutation and the
 defect it stands for are listed in the script, which prints them as it runs. CI runs it on every
 push.
 
-A sample of the 71 mutations:
+A sample of the 83 mutations:
 
 | Test | Mutation that turns it red |
 |---|---|
@@ -230,6 +242,10 @@ A sample of the 71 mutations:
 | vector 16, B32 to B34 | a date-time without an offset is read as UTC |
 | vector 18 | the calendar end of day rule is applied to an instant end |
 | vector 22 | `supersedes` is dropped when the window cannot be read, as in 1.0 |
+| vector 25 | a successor's `valid_from` is ignored, so it applies before it starts |
+| vector 27 | the walk stops at a member whose window does not hold |
+| vector 29 | a holding member decides the verdict but the terminal successor is named |
+| vector 32 | only the followed chain is searched, so a valid claimant off it is ignored |
 | B3, B4, B26 | an extended calendar date must be zero padded |
 | B11, B14 | an offset without its colon (`+0100`) is not accepted |
 | B21 | the date and the time must both be basic or both extended |
@@ -238,7 +254,7 @@ A sample of the 71 mutations:
 | B60 | an offset minute of 60 is accepted |
 | B64 | week 53 is accepted in a 52 week year |
 
-Verified on Node v22.11.0 on 2026-12-05: 86 of 86 proofs hold, from 71 mutations, and every
+Verified on Node v22.11.0 on 2026-12-05: 99 of 99 proofs hold, from 83 mutations, and every
 row B1 to B66 is among them. A control run with one extra mutation that changes nothing reported
 that proof as not red (one fewer than all).
 
@@ -253,7 +269,7 @@ ambient types at all. The test file imports `node:test` and `node:assert`, so ad
 put it in `include` if you want it checked too.
 
 Verified clean on 2026-08-19 under `strict`, `noUnusedLocals`, `noUnusedParameters` and
-`noImplicitOverride` with TypeScript 5.7, and again on 2026-12-05 for version 1.1 with
+`noImplicitOverride` with TypeScript 5.7, and again on 2026-12-05 for version 2.0 with
 TypeScript 6.0.3 locally (CI runs 5.7).
 
 ---
@@ -271,12 +287,21 @@ something that is not RE-call, or it is not a specification at all.
 The empty window disagreement recorded as appendix note D of the spec is closed: RE-call 0.15.0
 reports `invalid_metadata` for it, as this file does.
 
-For the version 1.1 instant form, RE-call's reader (`recall.frontmatter.parse_bound`, in
+For the version 2.0 instant form, RE-call's reader (`recall.frontmatter.parse_bound`, in
 [RE-call#1630](https://github.com/GiulioDER/RE-call/pull/1630), not yet released as of
 2026-12-05) reads the same interpreted bounds as this file for every document of spec section
 11.2, and refuses the same two (checked 2026-12-05). On the bound value vectors of section 11.4
 the two disagreed on 22 rows when checked the same day against an uncommitted revision of that
 branch. This file follows the specification.
+
+RE-call applies the successor window rule of spec section 9.3 since
+[RE-call#970](https://github.com/GiulioDER/RE-call/pull/970) (2026-10-22), in
+`recall.supersession.successor_path`. Run against the vectors of spec section 11.5 on RE-call
+`master` at `b95b914db` (2026-12-05), it agrees on vectors 25 to 29, 31 and 32, and differs on
+vector 30: that reader cannot yet read an instant `valid_from`, so it reads `freeze-v2.md`'s window
+as unknown, and an unknown window holds at every instant. Its fan-in tie break is scan order where
+this file's is `preferClaim`; section 7.3 lets each implementation choose, and vector 32 gives the
+same answer under both.
 
 RE-call keeps the `supersedes` edges of a document whose window cannot be read, as spec section 7.4
 requires: `recall.supersession.parse_window` reads such a window as unknown, and an unknown window

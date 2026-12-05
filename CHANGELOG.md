@@ -3,10 +3,20 @@
 Versioning policy is in [CONTRIBUTING.md](CONTRIBUTING.md). In short: a normative rule change is a
 major version and must arrive with a test vector.
 
-## 1.1.0 (2026-12-05)
+## 2.0.0 (2026-12-05)
 
-An optional instant form for the two validity bounds, and the TypeScript reference implementation
-updated to it. A minor version: every value 1.0 accepts keeps its meaning and its verdict.
+An optional instant form for the two validity bounds, the successor window rule, and the
+TypeScript reference implementation updated to both. A major version: every value 1.0 accepts keeps
+its meaning, but the successor window rule changes some verdicts of documents that 1.0 accepts.
+Section 16.1 of the specification lists every one.
+
+- A successor supersedes its target only while the successor's own window holds at the evaluation
+  instant (section 9.3). An expired or not yet valid successor leaves its target as it would be
+  without that edge, where 1.0 reported it `superseded`. A chain is followed through every member,
+  and the deepest member whose window holds is the successor; a cycle names the first such member in
+  walk order; a claimant off the followed chain applies when no member of the chain holds. A window
+  that cannot be read holds at every instant (section 7.4). Eight test vectors, 25 to 32
+  (section 11.5).
 
 - `valid_from` and `valid_until` accept a date with a time and an offset, such as
   `2026-12-05T00:30:00+01:00` or `2026-12-05T09:00:00Z`, meaning exactly that instant, inclusive at
@@ -32,9 +42,10 @@ updated to it. A minor version: every value 1.0 accepts keeps its meaning and it
 - Appendix note C rewritten with the case that prompted this version, note D marked closed (RE-call
   0.15.0), note F added.
 - TypeScript reference: `parseValidityDate` reads the whole grammar; `readValidity` keeps
-  `supersedes` when the window cannot be read; 124 tests, the B rows read from the specification
-  itself; `red-proof.ts` shows each new test failing under a mutation of the reader (86 proofs
-  from 71 mutations), and CI runs it.
+  `supersedes` when the window cannot be read; `buildGraph` records every document's window and
+  `terminalSuccessor` takes the evaluation instant and applies the successor window rule; 135
+  tests, the B rows read from the specification itself; `red-proof.ts` shows each new test failing
+  under a mutation of the reader (99 proofs from 83 mutations), and CI runs it.
 
 ## 1.0.0 — 2026-08-19
 

@@ -91,17 +91,17 @@ implement this specification completely, with a YAML parser and a `Date`.
 
 ## Read it
 
-**→ [The specification, version 1.1](spec/1.1.md)**
+**→ [The specification, version 2.0](spec/2.0.md)**
 
-Sixteen sections, ninety executable test vectors, and an appendix that states the approach's
+Sixteen sections, ninety-eight executable test vectors, and an appendix that states the approach's
 measured weakness rather than hiding it. [Version 1.0](spec/1.0.md) stays available unchanged.
 
 ## Implement it
 
 | Language | Version and level | |
 |---|---|---|
-| **TypeScript** | 1.1, Level 3 | [reference/typescript](reference/typescript/): one file, zero dependencies, MIT. Runs in a browser, in Node, and in an Obsidian plugin on desktop **and mobile**. |
-| **Python** | 1.0, Level 3 (1.1 in review) | [RE-call](https://github.com/GiulioDER/RE-call), the engine this was extracted from. Apache-2.0. |
+| **TypeScript** | 2.0, Level 3 | [reference/typescript](reference/typescript/): one file, zero dependencies, MIT. Runs in a browser, in Node, and in an Obsidian plugin on desktop **and mobile**. |
+| **Python** | 1.0, Level 3 (2.0 in review) | [RE-call](https://github.com/GiulioDER/RE-call), the engine this was extracted from. Apache-2.0. |
 
 Three conformance levels, so adoption can be incremental:
 
@@ -122,7 +122,7 @@ required.
 
 ## Status and versioning
 
-Version **1.1.0**, draft. Stable enough to implement.
+Version **2.0.0**, draft. Stable enough to implement.
 
 - A change to a normative rule requires a **major** version and MUST arrive with a test vector.
 - A new optional key, a new optional value form that leaves every existing value's meaning
@@ -139,7 +139,7 @@ long-running research agent whose memory outgrew its context window and started 
 repeating conclusions it had already disproved. Every rule here exists because that system failed a
 specific way without it.
 
-The honest limitation is stated in the specification's [appendix note A](spec/1.1.md): this
+The honest limitation is stated in the specification's [appendix note A](spec/2.0.md): this
 vocabulary requires a human to write `supersedes:`, and on the corpus it was designed against, 2
 documents in 792 did so while 60 closed a decision only in prose. It buys precision on the edges it
 has and pays for it in coverage. That trade is deliberate, because a confidently wrong supersession
