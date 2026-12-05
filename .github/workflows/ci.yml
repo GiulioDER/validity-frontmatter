@@ -29,10 +29,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Conformance tests (includes all 24 specification vectors)
+      - name: Conformance tests (includes all 24 specification vectors and the 66 bound value vectors)
         run: node --experimental-strip-types --test validity.test.ts
 
-      - name: Red proof (each 1.1 test fails under a mutation of the parser)
+      - name: Red proof (each 1.1 test fails under a mutation of the reader)
         run: node --experimental-strip-types red-proof.ts
 
       - name: Typecheck under strict

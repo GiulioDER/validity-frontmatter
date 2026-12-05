@@ -2,7 +2,7 @@
  * Conformance tests for the Validity Frontmatter 1.1 TypeScript reference implementation.
  *
  * Vectors 1 to 11 (specification section 11.1), 12 to 21 (section 11.2) and 22 to 24
- * (section 11.3) are the specification's own test vectors, verbatim. Any implementation in any language should
+ * (section 11.3) are the specification's own test vectors, verbatim, and the bound value vectors B1 to B66 are read from section 11.4. Any implementation in any language should
  * reproduce them. Everything after them is implementation detail.
  *
  * Run:  node --experimental-strip-types --test validity.test.ts
@@ -11,6 +11,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   buildGraph,
@@ -376,8 +377,7 @@ test("valid_from is inclusive from the start of its day", () => {
   assert.equal(evaluate(corpus[0], graph, { at: justBefore }).verdict, "not_yet_valid");
 });
 
-test("dates must be zero padded and real", () => {
-  assert.throws(() => parseValidityDate("2026-2-1"));
+test("dates must be real", () => {
   assert.throws(() => parseValidityDate("2026-02-30"));
   assert.throws(() => parseValidityDate("26-02-01"));
   assert.throws(() => parseValidityDate("2026/02/01"));
@@ -408,37 +408,63 @@ test("an instant may cross into another day, month or year in UTC", () => {
   assert.equal(isoOf("2026-12-31T23:30:00-01:00"), "2027-01-01T00:30:00.000Z");
 });
 
-test("only the one RFC 3339 spelling of section 5.4 is accepted", () => {
-  for (const refused of [
-    "2026-12-05T00:30:00", // no offset
-    "2026-12-05T00:30:00.250", // no offset, with a fraction
-    "2026-12-05 00:30:00", // no offset, space separator
-    "2026-12-05T00:30", // no offset, no seconds
-    "2026-12-05 00:30:00+01:00", // space for T
-    "2026-12-05t00:30:00Z", // lower case t
-    "2026-12-05T00:30:00z", // lower case z
-    "2026-12-05T00:30:00+0100", // offset without its colon
-    "2026-12-05T00:30:00+01", // offset without minutes
-    "2026-12-05T00:30+01:00", // no seconds
-    "20261205T003000Z", // basic format
-    "2026-W49-6T00:30:00Z", // week date
-    "2026-12-05T00:30:00,5Z", // comma fraction
-    "2026-12-05T23:59:60Z", // leap second
-    "2026-12-05T24:00:00Z", // hour out of range
-    "2026-12-05T00:60:00Z", // minute out of range
-    "2026-12-05T00:30:00+24:00", // offset hour out of range
-    "2026-12-05T00:30:00+01:60", // offset minute out of range
-    "2026-02-30T00:30:00Z", // not a real date
-    "2026-12-05T00:30:00 Europe/Rome", // zone name
-  ]) {
-    assert.throws(() => parseValidityDate(refused), undefined, refused);
+/* ------------------------------------------------------------------ *
+ * Bound value vectors B1 to B66 (specification section 11.4)
+ *
+ * Read from the specification itself, so the table and this implementation cannot drift apart.
+ * VALIDITY_SPEC overrides the path, for red-proof.ts, which runs this file from a copy.
+ * ------------------------------------------------------------------ */
+
+const SPEC_PATH = process.env.VALIDITY_SPEC ?? new URL("../../spec/1.1.md", import.meta.url);
+
+interface BoundVector {
+  id: string;
+  value: string;
+  end: boolean;
+  expected: string | null;
+}
+
+function boundVectors(): BoundVector[] {
+  const section = readFileSync(SPEC_PATH, "utf8").split("### 11.4 Bound value vectors")[1];
+  assert.ok(section, "section 11.4 not found in the specification");
+  const rows: BoundVector[] = [];
+  for (const line of section.split("\n")) {
+    const row = line.match(/^\| (B\d+) \| `([^`]*)` \| (from|until) \| (refused|`([^`]*)`)/);
+    if (row) {
+      rows.push({ id: row[1], value: row[2], end: row[3] === "until", expected: row[5] ?? null });
+    }
+    if (line.startsWith("## ") || line.startsWith("### ")) break;
   }
+  return rows;
+}
+
+const BOUND_VECTORS = boundVectors();
+
+test("section 11.4 is read whole: B1 to B66, in order", () => {
+  assert.deepEqual(
+    BOUND_VECTORS.map((v) => v.id),
+    Array.from({ length: 66 }, (_, i) => `B${i + 1}`),
+  );
 });
+
+for (const v of BOUND_VECTORS) {
+  test(`vector ${v.id}: ${v.value} as ${v.end ? "until" : "from"}`, () => {
+    if (v.expected === null) {
+      assert.throws(() => parseValidityDate(v.value, v.end), Error);
+    } else {
+      let read: Date | undefined;
+      assert.doesNotThrow(() => {
+        read = parseValidityDate(v.value, v.end);
+      });
+      assert.equal(read?.toISOString(), v.expected);
+    }
+  });
+}
 
 test("the refusal of a date-time without an offset says what is missing", () => {
   assert.throws(() => parseValidityDate("2026-12-05T00:30:00"), /needs its offset/);
   assert.throws(() => parseValidityDate("2026-12-05 00:30"), /needs its offset/);
-  assert.throws(() => parseValidityDate("next week"), /expected YYYY-MM-DD/);
+  assert.throws(() => parseValidityDate("next week"), /expected a date/);
 });
 
 test("a quoted instant is read like an unquoted one", () => {

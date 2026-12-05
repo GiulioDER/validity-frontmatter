@@ -56,8 +56,9 @@ valid_from: 2026-12-05T00:30:00+01:00
 | `valid_from` | The content began to be true on this date (a UTC day), or at this instant. Inclusive. |
 | `valid_until` | The content stopped being true after this date (a UTC day), or after this instant. Inclusive. |
 
-A date-time without an offset is refused rather than guessed at, since reading it as UTC would move
-the bound by the writer's offset. All three keys are optional. A document declaring none of them is
+Other spellings of the same day or instant, such as `+0100`, `2026-2-1` or `2026-W49-6`, are read as
+well. A date-time without an offset is refused rather than guessed at, since reading it as UTC would
+move the bound by the writer's offset. All three keys are optional. A document declaring none of them is
 unconstrained, which is the normal case and never an error. Unknown keys are ignored, so this
 coexists with Obsidian Properties, Jekyll, Hugo, Dataview and anything else already in your
 frontmatter.
@@ -92,7 +93,7 @@ implement this specification completely, with a YAML parser and a `Date`.
 
 **→ [The specification, version 1.1](spec/1.1.md)**
 
-Sixteen sections, twenty-four executable test vectors, and an appendix that states the approach's
+Sixteen sections, ninety executable test vectors, and an appendix that states the approach's
 measured weakness rather than hiding it. [Version 1.0](spec/1.0.md) stays available unchanged.
 
 ## Implement it
