@@ -8,14 +8,10 @@ major version and must arrive with a test vector.
 An optional instant form for the two validity bounds, and the TypeScript reference implementation
 updated to it. A minor version: every value 1.0 accepts keeps its meaning and its verdict.
 
-- `valid_from` and `valid_until` accept a date with a time and an offset, such as
+- `valid_from` and `valid_until` accept an RFC 3339 instant with its offset, such as
   `2026-12-05T00:30:00+01:00` or `2026-12-05T09:00:00Z`, meaning exactly that instant, inclusive at
   both ends. A writer that holds an instant no longer has to cut it to a calendar day.
-- Reading is forgiving about form: the ISO 8601 and RFC 3339 spellings that section 5.4 lists are
-  read, such as `+0100`, `+01`, `+01:00:30`, a space or `t` as the separator, a time
-  without seconds, basic dates and times, week dates, a comma fraction, and `2026-2-1`. Writers
-  should still use `2026-12-05` and `2026-12-05T00:30:00+01:00`.
-- A date `YYYY-MM-DD` keeps its 1.0 meaning: a UTC day.
+- A calendar date `YYYY-MM-DD` keeps its 1.0 meaning: a UTC day.
 - A date-time without an offset is `invalid_metadata`. Reading it as UTC is the defect this version
   closes.
 - No setting may change the zone in which a value is read.
@@ -23,13 +19,10 @@ updated to it. A minor version: every value 1.0 accepts keeps its meaning and it
 - Ten test vectors, 12 to 21: offsets ahead of and behind UTC, `Z`, a refused date-time without an
   offset, an inclusive instant end, a mixed window, a daylight saving change, and an empty window
   built from instants.
-- 66 bound value vectors, B1 to B66: every accepted spelling with its UTC instant, and every refused
-  one with its reason.
 - Appendix note C rewritten with the case that prompted this version, note D marked closed (RE-call
   0.15.0), note F added.
-- TypeScript reference: `parseValidityDate` reads the whole grammar; 120 tests, the B rows read from
-  the specification itself; `red-proof.ts` shows each new test failing under a mutation of the
-  parser (82 proofs from 69 mutations), and CI runs it.
+- TypeScript reference: `parseValidityDate` reads both forms; 54 tests; `red-proof.ts` shows each
+  new test failing under a mutation of the parser, and CI runs it.
 
 ## 1.0.0 — 2026-08-19
 
