@@ -68,11 +68,13 @@ most recent write instead claims a document edited today never existed before to
 ```ts
 parseValidityDate(value: string, end?: boolean): Date
 ```
-One bound, in either form of spec section 5.4. A calendar date `YYYY-MM-DD` is a UTC day: its
-first millisecond, or with `end` its last. An instant such as `2026-12-05T00:30:00+01:00` or
-`2026-12-05T09:00:00Z` is exactly that instant, inclusive, whichever bound it is. Throws on anything
-else, including `2026-2-1`, `2026-02-30`, `+0100` without its colon, and above all a date-time
-without an offset, which is never read as UTC.
+One bound, by the grammar of spec section 5.4. A date alone is a UTC day: its first millisecond,
+or with `end` its last. A date with a time and an offset, such as `2026-12-05T00:30:00+01:00`, is
+exactly that instant, inclusive, whichever bound it is. Forgiving about form: `2026-2-1`,
+`20261205`, `2026-W49-6`, a space or `t` as the separator, `00:30` or `0030` for the time, a comma
+fraction, `z`, and offsets such as `+0100`, `+01` or `+01:00:30` are all read. Throws on every value
+that would need a guess, above all a date-time without an offset, which is never read as UTC, and on
+every value that names no real date and time, such as `2026-02-30` or `2025-W53-1`.
 
 ### Resolution and the graph (Levels 1 and 2)
 
@@ -184,7 +186,7 @@ is repeating the key.
 
 ## Tests
 
-54 tests, including all twenty-one of the specification's own test vectors.
+119 tests, including all eighty-six of the specification's own test vectors.
 
 ```bash
 node --experimental-strip-types --test validity.test.ts
@@ -196,11 +198,13 @@ Node 22.6 or newer. On Node 23 and later the flag is unnecessary. With any other
 npx tsx --test validity.test.ts
 ```
 
-The spec vectors are the first blocks of the test file and are marked as such: 1 to 11 from
-version 1.0, 12 to 21 from version 1.1. Any implementation in any language should reproduce them;
+The spec vectors are marked as such in the test file: 1 to 11 from version 1.0, 12 to 21 from
+version 1.1, and the bound value vectors B1 to B65. The B rows are read from section 11.3 of
+[the specification](../../spec/1.1.md) at run time, so the table and this file cannot drift apart;
+`VALIDITY_SPEC` overrides the path. Any implementation in any language should reproduce all of them;
 they are the portable part.
 
-Verified passing on Node v22.11.0 on 2026-12-05: 54 tests, 54 passing.
+Verified passing on Node v22.11.0 on 2026-12-05: 119 tests, 119 passing.
 
 ### Red proof
 
@@ -208,32 +212,31 @@ Verified passing on Node v22.11.0 on 2026-12-05: 54 tests, 54 passing.
 node --experimental-strip-types red-proof.ts
 ```
 
-Every test added for version 1.1 (the ten vectors and six tests of the instant grammar) is shown to
-fail for the defect it guards. [`red-proof.ts`](red-proof.ts) applies one plausible mutation per
-test to a temporary copy of `validity.ts`, runs that test alone, and requires it to fail on an
-assertion; it first requires every one of them to pass unmutated. CI runs it on every push.
+Every test added for version 1.1 is shown to fail for the defect it guards: vectors 12 to 21,
+each of the 65 bound value vectors, and five tests of the instant grammar.
+[`red-proof.ts`](red-proof.ts) applies a plausible mutation of the parser to a temporary copy of
+`validity.ts`, runs each test it names alone, and requires that test to fail on an assertion; it
+first requires the whole suite to pass unmutated. Each mutation and the defect it stands for are
+listed in the script, which prints them as it runs. CI runs it on every push.
+
+A sample of the 68 mutations:
 
 | Test | Mutation that turns it red |
 |---|---|
 | vector 12 | the offset is dropped and the wall clock read as UTC |
-| vector 13 | an instant is cut to its UTC calendar day |
-| vector 14 | the sign of the offset is inverted |
-| vector 15 | `Z` is not accepted as an offset |
-| vector 16 | the offset is optional, so a date-time without one is read as UTC |
-| vector 17 | an instant end is exclusive |
+| vector 16, B32 to B34 | a date-time without an offset is read as UTC |
 | vector 18 | the calendar end of day rule is applied to an instant end |
-| vector 19 | an instant end is read as the end of its written date |
-| vector 20 | the offset is dropped, so the bounds order by wall clock |
-| vector 21 | the window is compared on the written text, not on instants |
-| fraction length and `-00:00` | a short fraction is read as whole milliseconds |
-| finer fraction never widens | a start is truncated |
-| crossing a day in UTC | the offset moves the clock but the written date is kept |
-| one RFC 3339 spelling | an offset without its colon (`+0100`) is accepted |
-| refusal names the offset | a date-time without an offset gets the generic refusal |
-| quoted instant | double quotes are not unwrapped |
+| B3, B4, B26 | an extended calendar date must be zero padded |
+| B11, B14 | an offset without its colon (`+0100`) is not accepted |
+| B21 | the date and the time must both be basic or both extended |
+| B35 | `/` is accepted as a separator |
+| B39, B40 | a week with no day is read as its Monday |
+| B60 | an offset minute of 60 is accepted |
+| B64 | week 53 is accepted in a 52 week year |
 
-Verified on Node v22.11.0 on 2026-12-05: 16 of 16 proofs hold. A control run with one mutation
-replaced by a no-op reported that proof as not red (15 of 16).
+Verified on Node v22.11.0 on 2026-12-05: 81 of 81 proofs hold, from 68 mutations, and every row
+B1 to B65 is among them. A control run with one extra mutation that changes nothing reported that
+proof as not red (81 of 82).
 
 ### Typecheck
 
@@ -267,6 +270,6 @@ reports `invalid_metadata` for it, as this file does.
 For the version 1.1 instant form, RE-call's reader (`recall.frontmatter.parse_bound`, in
 [RE-call#1630](https://github.com/GiulioDER/RE-call/pull/1630), not yet released as of
 2026-12-05) reads the same interpreted bounds as this file for every document of spec section
-11.2, and refuses the same two (checked 2026-12-05). It accepts more spellings than spec section
-5.4 does, for example `+0100` and a space in place of `T`. A document using one of them is read by
-RE-call and is `invalid_metadata` here. This file follows the specification.
+11.2, and refuses the same two (checked 2026-12-05). On the bound value vectors of section 11.3
+the two disagreed on 22 rows when checked the same day against an uncommitted revision of that
+branch. This file follows the specification.

@@ -242,24 +242,39 @@ function parseMapping(lines: readonly string[]): Map<string, string[]> {
   return out;
 }
 
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/**
+ * The date part of a bound (specification section 5.4): an extended calendar date whose month
+ * and day may drop a leading zero, a basic calendar date, or an ISO week date in extended or
+ * basic form. Matched as a prefix; what follows decides whether the value is a day or an instant.
+ */
+const DATE =
+  /^(?:(\d{4})-(\d{1,2})-(\d{1,2})|(\d{4})(\d{2})(\d{2})|(\d{4})-W(\d{2})-(\d)|(\d{4})W(\d{2})(\d))/;
+
+/** A time, extended or basic, with a fraction on the seconds only. */
+const TIME =
+  String.raw`(?:(\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?|(\d{2})(?:(\d{2})(?:(\d{2})(?:[.,](\d+))?)?)?)`;
+
+/** An offset: `Z` or `z`, or a sign and hours, then minutes and seconds, extended or basic. */
+const OFFSET = String.raw`(Z|z|[+-]\d{2}(?::\d{2}(?::\d{2})?|\d{2}(?:\d{2})?)?)`;
+
+/** What follows the separator in an instant: the time, then its offset, then nothing. */
+const TIME_OFFSET = new RegExp(`^${TIME}${OFFSET}$`);
 
 /**
- * The one spelling of an instant that specification section 5.4 accepts: RFC 3339 `date-time`,
- * upper case `T` and `Z`, seconds required, an optional fraction after a full stop, and an
- * offset of `Z` or `+HH:MM` / `-HH:MM` with its colon.
+ * A time with nothing after it. Recognised only to give the refusal its precise reason, since a
+ * date-time without an offset is the form section 5.4 most needs writers to fix.
  */
-const INSTANT =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+const TIME_ONLY = new RegExp(`^${TIME}$`);
 
-/**
- * A date followed by a time and nothing that could be an offset. Recognised only to give the
- * refusal its precise reason, since this is the form section 5.4 most needs writers to fix.
- */
-const NAIVE_DATE_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+/** The characters section 5.4 accepts between the date and the time. */
+const SEPARATORS = new Set(["T", "t", " "]);
 
-/** A real Gregorian date at the given UTC time of day, or null when the date does not exist. */
-function utcDate(year: number, month: number, day: number, ms: number): Date | null {
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** 00:00 UTC of a real Gregorian date, in epoch milliseconds, or null when it does not exist. */
+function calendarDay(year: number, month: number, day: number): number | null {
   // setUTCFullYear rather than Date.UTC, because Date.UTC maps a two-digit year onto 1900 and
   // a four-digit regex still admits `0026`.
   const date = new Date(0);
@@ -271,69 +286,107 @@ function utcDate(year: number, month: number, day: number, ms: number): Date | n
   ) {
     return null;
   }
-  return new Date(date.getTime() + ms);
+  return date.getTime();
 }
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
+/**
+ * 00:00 UTC of an ISO 8601 week date, or null when the week or the weekday does not exist.
+ *
+ * Week 1 is the week holding 4 January, and a week belongs to the year that holds its Thursday,
+ * so week 53 exists only in a year whose 53rd Thursday is still in that year.
+ */
+function weekDay(year: number, week: number, weekday: number): number | null {
+  if (week < 1 || weekday < 1 || weekday > 7) return null;
+  const jan4 = calendarDay(year, 1, 4);
+  if (jan4 === null) return null;
+  const mondayOfWeek1 = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY;
+  const monday = mondayOfWeek1 + (week - 1) * 7 * DAY;
+  if (new Date(monday + 3 * DAY).getUTCFullYear() !== year) return null;
+  return monday + (weekday - 1) * DAY;
+}
+
+/** 00:00 UTC of the date a `DATE` match names, or null when that date does not exist. */
+function dayOf(m: RegExpMatchArray): number | null {
+  const n = (i: number) => Number(m[i]);
+  if (m[1] !== undefined) return calendarDay(n(1), n(2), n(3));
+  if (m[4] !== undefined) return calendarDay(n(4), n(5), n(6));
+  if (m[7] !== undefined) return weekDay(n(7), n(8), n(9));
+  return weekDay(n(10), n(11), n(12));
+}
+
+/** Signed offset in milliseconds, or null when a field is out of range. */
+function offsetOf(text: string): number | null {
+  if (text === "Z" || text === "z") return 0;
+  const digits = text.slice(1).replace(/:/g, "");
+  const hours = Number(digits.slice(0, 2));
+  const minutes = Number(digits.slice(2, 4) || "0");
+  const seconds = Number(digits.slice(4, 6) || "0");
+  if (hours > 23 || minutes > 59 || seconds > 59) return null;
+  const sign = text[0] === "-" ? -1 : 1;
+  return sign * (hours * HOUR + minutes * MINUTE + seconds * 1000);
+}
 
 /**
- * Parse one validity bound, in either form of specification section 5.4, as a UTC `Date`.
+ * Parse one validity bound as a UTC `Date`, by the grammar of specification section 5.4.
  *
- * A calendar date `YYYY-MM-DD` is a UTC day: its first millisecond, or with `end` (a
- * `valid_until`) its last. An instant `YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM)` is exactly that
- * instant whichever bound it is, and `end` only picks the rounding of a fraction finer than a
- * millisecond, so that the window never widens: a start rounds up, an end rounds down.
+ * A date alone is a UTC day: its first millisecond, or with `end` (a `valid_until`) its last.
+ * A date, a separator, a time and an offset are exactly that instant whichever bound it is, and
+ * `end` only picks the rounding of a fraction finer than a millisecond, so that the window never
+ * widens: a start rounds up, an end rounds down.
  *
- * Throws on every other value. That includes `2026-2-1` and `2026-02-30`, and above all a
- * date-time without an offset, which is never read as UTC or as any other zone.
+ * The grammar is forgiving about form: `2026-2-1`, `20261205`, `2026-W49-6`, a space or a lower
+ * case `t` for the separator, a time without seconds, a basic time, a comma fraction, `z`, and
+ * offsets such as `+0100`, `+01` or `+01:00:30` are all read. It throws on every value that would
+ * need a guess, above all a date-time without an offset, which is never read as UTC or in any
+ * other zone, and on every value that does not name a real date and time.
  */
 export function parseValidityDate(value: string, end = false): Date {
   const text = value.trim();
+  const refuse = (why: string): never => {
+    throw new Error(`${why}, got ${JSON.stringify(value)}`);
+  };
 
-  const d = text.match(ISO_DATE);
-  if (d) {
-    const date = utcDate(Number(d[1]), Number(d[2]), Number(d[3]), end ? DAY - 1 : 0);
-    if (date === null) throw new Error(`not a real calendar date: ${JSON.stringify(value)}`);
-    return date;
+  const d = text.match(DATE);
+  if (!d) return refuse("expected a date such as 2026-12-05, or a date-time with its offset");
+  const day = dayOf(d);
+  const rest = text.slice(d[0].length);
+
+  if (rest === "") {
+    if (day === null) return refuse("not a real calendar date");
+    return new Date(day + (end ? DAY - 1 : 0));
   }
 
-  const t = text.match(INSTANT);
+  if (!SEPARATORS.has(rest[0])) {
+    return refuse("expected T, t or a space between the date and the time");
+  }
+  const t = rest.slice(1).match(TIME_OFFSET);
   if (!t) {
-    if (NAIVE_DATE_TIME.test(text)) {
-      throw new Error(
-        `a date-time needs its offset, such as Z or +01:00, got ${JSON.stringify(value)}`,
-      );
+    if (TIME_ONLY.test(rest.slice(1))) {
+      return refuse("a date-time needs its offset, such as Z or +01:00");
     }
-    throw new Error(
-      `expected YYYY-MM-DD, or a date-time with its offset, got ${JSON.stringify(value)}`,
-    );
+    return refuse("expected a time such as 00:30:00 followed by an offset such as Z or +01:00");
+  }
+  if (day === null) return refuse("not a real calendar date");
+
+  const ext = t[1] !== undefined;
+  const hour = Number(ext ? t[1] : t[5]);
+  const minute = Number((ext ? t[2] : t[6]) ?? "0");
+  const second = Number((ext ? t[3] : t[7]) ?? "0");
+  const fraction = (ext ? t[4] : t[8]) ?? "";
+  const endOfDay = hour === 24 && minute === 0 && second === 0 && !/[1-9]/.test(fraction);
+  if ((hour > 23 && !endOfDay) || minute > 59 || second > 59) {
+    return refuse("time out of range");
   }
 
-  const [hour, minute, second] = [Number(t[4]), Number(t[5]), Number(t[6])];
-  const offsetHours = t[9] === undefined ? 0 : Number(t[9]);
-  const offsetMinutes = t[10] === undefined ? 0 : Number(t[10]);
-  if (hour > 23 || minute > 59 || second > 59 || offsetHours > 23 || offsetMinutes > 59) {
-    throw new Error(`time or offset out of range: ${JSON.stringify(value)}`);
-  }
+  const offset = offsetOf(t[9]);
+  if (offset === null) return refuse("offset out of range");
 
-  const fraction = t[7] ?? "";
   const wholeMs = Number(fraction.slice(0, 3).padEnd(3, "0"));
   const finer = /[1-9]/.test(fraction.slice(3));
   const ms = wholeMs + (finer && !end ? 1 : 0);
 
-  const wallClock = utcDate(
-    Number(t[1]),
-    Number(t[2]),
-    Number(t[3]),
-    hour * HOUR + minute * MINUTE + second * 1000 + ms,
-  );
-  if (wallClock === null) throw new Error(`not a real calendar date: ${JSON.stringify(value)}`);
-
-  const sign = t[8] === "-" ? -1 : 1;
-  const offset = sign * (offsetHours * HOUR + offsetMinutes * MINUTE);
-  return new Date(wallClock.getTime() - offset);
+  const wallClock = day + hour * HOUR + minute * MINUTE + second * 1000 + ms;
+  return new Date(wallClock - offset);
 }
 
 /**
