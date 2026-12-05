@@ -28,6 +28,11 @@ interface Mutation {
 
 const RETURN_INSTANT = "return new Date(wallClock.getTime() - offset);";
 
+const KEEP_SUPERSEDES = 'return { ...readWindow(mapping), supersedes: mapping.get("supersedes") ?? [] };';
+
+const DROP_SUPERSEDES_IF_INVALID =
+  'const window = readWindow(mapping); return { ...window, supersedes: window.invalid === null ? mapping.get("supersedes") ?? [] : [] };';
+
 const MUTATIONS: Mutation[] = [
   {
     test: "vector 12: an offset ahead of UTC is that instant, not its local day",
@@ -101,6 +106,34 @@ const MUTATIONS: Mutation[] = [
     defect: "the window is compared on the written text, not on instants",
     find: "validFrom.getTime() > validUntil.getTime()",
     replace: "rawFrom! > rawUntil!",
+  },
+  {
+    test: "vector 22: a successor with an unparseable bound still supersedes its target",
+    symbol: "readValidity",
+    defect: "supersedes is dropped when the window cannot be read, as in 1.0",
+    find: KEEP_SUPERSEDES,
+    replace: DROP_SUPERSEDES_IF_INVALID,
+  },
+  {
+    test: "vector 23: the edge does not make its declarer readable",
+    symbol: "readWindow",
+    defect: "an unparseable valid_from is ignored as if undeclared",
+    find: "return { ...unbounded, invalid: `bad valid_from: ${(err as Error).message}` };",
+    replace: "return { ...unbounded, invalid: null };",
+  },
+  {
+    test: "vector 24: a successor with an empty window still supersedes its target",
+    symbol: "readValidity",
+    defect: "supersedes is dropped when the window is empty, as in 1.0",
+    find: KEEP_SUPERSEDES,
+    replace: DROP_SUPERSEDES_IF_INVALID,
+  },
+  {
+    test: "supersedes is read on every invalid path",
+    symbol: "readValidity",
+    defect: "supersedes is dropped when the window cannot be read, as in 1.0",
+    find: KEEP_SUPERSEDES,
+    replace: DROP_SUPERSEDES_IF_INVALID,
   },
   {
     test: "an instant accepts any fraction length and the offset -00:00",
