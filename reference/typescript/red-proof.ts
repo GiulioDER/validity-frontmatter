@@ -678,7 +678,7 @@ function escape(name: string): string {
 }
 
 function run(folder: string, test: string | null): { ok: boolean; output: string } {
-  const args = ["--experimental-strip-types", "--test"];
+  const args = ["--experimental-strip-types", "--test", "--test-reporter=tap"];
   if (test !== null) args.push(`--test-name-pattern=^${escape(test)}$`);
   args.push("validity.test.ts");
   try {

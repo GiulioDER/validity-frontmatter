@@ -257,6 +257,8 @@ A sample of the 83 mutations:
 Verified on Node v22.11.0 on 2026-12-05: 99 of 99 proofs hold, from 83 mutations, and every
 row B1 to B66 is among them. A control run with one extra mutation that changes nothing reported
 that proof as not red (one fewer than all).
+Node 24 prints the spec reporter even when piped, so `red-proof.ts` asks for TAP explicitly;
+the same results, 99 of 99 and a control 99 of 100, hold on Node v24.23.0.
 
 ### Typecheck
 
