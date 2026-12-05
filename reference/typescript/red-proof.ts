@@ -510,6 +510,13 @@ const MUTATIONS: Mutation[] = [
     edits: [[String.raw`/^(?:(\d{4})-`, String.raw`/^\+?(?:(\d{4})-`]],
   },
 
+  {
+    test: b("2026-12-05T00:60:00Z"),
+    symbol: "parseValidityDate",
+    defect: "a minute of 60 is accepted",
+    edits: [["minute > 59 || second > 59", "minute > 60 || second > 59"]],
+  },
+
   /* Other tests of the instant grammar */
   {
     test: "an instant accepts any fraction length and the offset -00:00",

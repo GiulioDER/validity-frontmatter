@@ -23,13 +23,13 @@ updated to it. A minor version: every value 1.0 accepts keeps its meaning and it
 - Ten test vectors, 12 to 21: offsets ahead of and behind UTC, `Z`, a refused date-time without an
   offset, an inclusive instant end, a mixed window, a daylight saving change, and an empty window
   built from instants.
-- 65 bound value vectors, B1 to B65: every accepted spelling with its UTC instant, and every refused
+- 66 bound value vectors, B1 to B66: every accepted spelling with its UTC instant, and every refused
   one with its reason.
 - Appendix note C rewritten with the case that prompted this version, note D marked closed (RE-call
   0.15.0), note F added.
-- TypeScript reference: `parseValidityDate` reads the whole grammar; 119 tests, the B rows read from
+- TypeScript reference: `parseValidityDate` reads the whole grammar; 120 tests, the B rows read from
   the specification itself; `red-proof.ts` shows each new test failing under a mutation of the
-  parser (81 proofs from 68 mutations), and CI runs it.
+  parser (82 proofs from 69 mutations), and CI runs it.
 
 ## 1.0.0 — 2026-08-19
 

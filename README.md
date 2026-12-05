@@ -93,7 +93,7 @@ implement this specification completely, with a YAML parser and a `Date`.
 
 **→ [The specification, version 1.1](spec/1.1.md)**
 
-Sixteen sections, eighty-six executable test vectors, and an appendix that states the approach's
+Sixteen sections, eighty-seven executable test vectors, and an appendix that states the approach's
 measured weakness rather than hiding it. [Version 1.0](spec/1.0.md) stays available unchanged.
 
 ## Implement it

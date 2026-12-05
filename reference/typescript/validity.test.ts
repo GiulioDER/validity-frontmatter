@@ -363,7 +363,7 @@ test("an instant may cross into another day, month or year in UTC", () => {
 });
 
 /* ------------------------------------------------------------------ *
- * Bound value vectors B1 to B65 (specification section 11.3)
+ * Bound value vectors B1 to B66 (specification section 11.3)
  *
  * Read from the specification itself, so the table and this implementation cannot drift apart.
  * VALIDITY_SPEC overrides the path, for red-proof.ts, which runs this file from a copy.
@@ -394,10 +394,10 @@ function boundVectors(): BoundVector[] {
 
 const BOUND_VECTORS = boundVectors();
 
-test("section 11.3 is read whole: B1 to B65, in order", () => {
+test("section 11.3 is read whole: B1 to B66, in order", () => {
   assert.deepEqual(
     BOUND_VECTORS.map((v) => v.id),
-    Array.from({ length: 65 }, (_, i) => `B${i + 1}`),
+    Array.from({ length: 66 }, (_, i) => `B${i + 1}`),
   );
 });
 

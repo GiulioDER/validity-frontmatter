@@ -186,7 +186,7 @@ is repeating the key.
 
 ## Tests
 
-119 tests, including all eighty-six of the specification's own test vectors.
+120 tests, including all eighty-seven of the specification's own test vectors.
 
 ```bash
 node --experimental-strip-types --test validity.test.ts
@@ -199,12 +199,12 @@ npx tsx --test validity.test.ts
 ```
 
 The spec vectors are marked as such in the test file: 1 to 11 from version 1.0, 12 to 21 from
-version 1.1, and the bound value vectors B1 to B65. The B rows are read from section 11.3 of
+version 1.1, and the bound value vectors B1 to B66. The B rows are read from section 11.3 of
 [the specification](../../spec/1.1.md) at run time, so the table and this file cannot drift apart;
 `VALIDITY_SPEC` overrides the path. Any implementation in any language should reproduce all of them;
 they are the portable part.
 
-Verified passing on Node v22.11.0 on 2026-12-05: 119 tests, 119 passing.
+Verified passing on Node v22.11.0 on 2026-12-05: 120 tests, 120 passing.
 
 ### Red proof
 
@@ -213,13 +213,13 @@ node --experimental-strip-types red-proof.ts
 ```
 
 Every test added for version 1.1 is shown to fail for the defect it guards: vectors 12 to 21,
-each of the 65 bound value vectors, and five tests of the instant grammar.
+each of the 66 bound value vectors, and five tests of the instant grammar.
 [`red-proof.ts`](red-proof.ts) applies a plausible mutation of the parser to a temporary copy of
 `validity.ts`, runs each test it names alone, and requires that test to fail on an assertion; it
 first requires the whole suite to pass unmutated. Each mutation and the defect it stands for are
 listed in the script, which prints them as it runs. CI runs it on every push.
 
-A sample of the 68 mutations:
+A sample of the 69 mutations:
 
 | Test | Mutation that turns it red |
 |---|---|
@@ -234,9 +234,9 @@ A sample of the 68 mutations:
 | B60 | an offset minute of 60 is accepted |
 | B64 | week 53 is accepted in a 52 week year |
 
-Verified on Node v22.11.0 on 2026-12-05: 81 of 81 proofs hold, from 68 mutations, and every row
-B1 to B65 is among them. A control run with one extra mutation that changes nothing reported that
-proof as not red (81 of 82).
+Verified on Node v22.11.0 on 2026-12-05: 82 of 82 proofs hold, from 69 mutations, and every row
+B1 to B66 is among them. A control run with one extra mutation that changes nothing reported that
+proof as not red (one fewer than all).
 
 ### Typecheck
 
