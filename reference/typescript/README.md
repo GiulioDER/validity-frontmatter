@@ -1,14 +1,14 @@
 # Validity Frontmatter, TypeScript reference implementation
 
 A complete, dependency-free implementation of
-[Validity Frontmatter 1.0](../../spec/1.0.md), in one file.
+[Validity Frontmatter 1.1](../../spec/1.1.md), in one file.
 
 **MIT licensed.** Copy [`validity.ts`](validity.ts) into your project. There is nothing to install,
 nothing to configure, and no build step required beyond whatever already compiles your TypeScript.
 
 | | |
 |---|---|
-| **Conformance** | Level 3 (bi-temporal evaluator) |
+| **Conformance** | Version 1.1, Level 3 (bi-temporal evaluator) |
 | **Dependencies** | None |
 | **Runtime requirements** | None. No Node APIs, no filesystem, no globals beyond `Date`, `Map` and `Set`. |
 | **Runs in** | Browser, Electron, Node, Deno, Bun, service worker, Obsidian desktop **and** Obsidian mobile |
@@ -66,9 +66,13 @@ Omit it for Level 2. Never take it from frontmatter, and never update it on re-i
 most recent write instead claims a document edited today never existed before today.
 
 ```ts
-parseValidityDate(value: string, endOfDay?: boolean): Date
+parseValidityDate(value: string, end?: boolean): Date
 ```
-Strict `YYYY-MM-DD` in UTC. Throws on anything else, including `2026-2-1` and `2026-02-30`.
+One bound, in either form of spec section 5.4. A calendar date `YYYY-MM-DD` is a UTC day: its
+first millisecond, or with `end` its last. An instant such as `2026-12-05T00:30:00+01:00` or
+`2026-12-05T09:00:00Z` is exactly that instant, inclusive, whichever bound it is. Throws on anything
+else, including `2026-2-1`, `2026-02-30`, `+0100` without its colon, and above all a date-time
+without an offset, which is never read as UTC.
 
 ### Resolution and the graph (Levels 1 and 2)
 
@@ -158,9 +162,11 @@ specification. `cachedRead` is the cheap read and is the right one here.
 The specification requires an implementation to state where it differs, and where it makes a
 choice the spec leaves open.
 
-**1. Millisecond resolution.** `valid_until` closes at `23:59:59.999` rather than the spec's
-`23:59:59.999999`, because a JavaScript `Date` has millisecond resolution. Unobservable to any
-caller whose clock is also a `Date`.
+**1. Millisecond resolution.** A JavaScript `Date` has no finer resolution, so this
+implementation rounds as spec section 5.4 requires, never widening a window: a calendar
+`valid_until` closes at `23:59:59.999` rather than `23:59:59.999999`, an instant `valid_from` with a
+finer fraction rounds up to the next millisecond, and an instant `valid_until` rounds down.
+Unobservable to any caller whose clock is also a `Date`.
 
 **2. Fan-in tie-breaking (spec section 7.3).** Where several documents supersede the same target
 and the implementation must reduce to one successor, the rule here is: the latest asserted claim
@@ -178,7 +184,7 @@ is repeating the key.
 
 ## Tests
 
-38 tests, including all eleven of the specification's own test vectors.
+54 tests, including all twenty-one of the specification's own test vectors.
 
 ```bash
 node --experimental-strip-types --test validity.test.ts
@@ -190,10 +196,44 @@ Node 22.6 or newer. On Node 23 and later the flag is unnecessary. With any other
 npx tsx --test validity.test.ts
 ```
 
-The eleven spec vectors are the first block of the test file and are marked as such. Any
-implementation in any language should reproduce them; they are the portable part.
+The spec vectors are the first blocks of the test file and are marked as such: 1 to 11 from
+version 1.0, 12 to 21 from version 1.1. Any implementation in any language should reproduce them;
+they are the portable part.
 
-Verified passing on Node v22.11.0 on 2026-08-19: 38 tests, 38 passing.
+Verified passing on Node v22.11.0 on 2026-12-05: 54 tests, 54 passing.
+
+### Red proof
+
+```bash
+node --experimental-strip-types red-proof.ts
+```
+
+Every test added for version 1.1 (the ten vectors and six tests of the instant grammar) is shown to
+fail for the defect it guards. [`red-proof.ts`](red-proof.ts) applies one plausible mutation per
+test to a temporary copy of `validity.ts`, runs that test alone, and requires it to fail on an
+assertion; it first requires every one of them to pass unmutated. CI runs it on every push.
+
+| Test | Mutation that turns it red |
+|---|---|
+| vector 12 | the offset is dropped and the wall clock read as UTC |
+| vector 13 | an instant is cut to its UTC calendar day |
+| vector 14 | the sign of the offset is inverted |
+| vector 15 | `Z` is not accepted as an offset |
+| vector 16 | the offset is optional, so a date-time without one is read as UTC |
+| vector 17 | an instant end is exclusive |
+| vector 18 | the calendar end of day rule is applied to an instant end |
+| vector 19 | an instant end is read as the end of its written date |
+| vector 20 | the offset is dropped, so the bounds order by wall clock |
+| vector 21 | the window is compared on the written text, not on instants |
+| fraction length and `-00:00` | a short fraction is read as whole milliseconds |
+| finer fraction never widens | a start is truncated |
+| crossing a day in UTC | the offset moves the clock but the written date is kept |
+| one RFC 3339 spelling | an offset without its colon (`+0100`) is accepted |
+| refusal names the offset | a date-time without an offset gets the generic refusal |
+| quoted instant | double quotes are not unwrapped |
+
+Verified on Node v22.11.0 on 2026-12-05: 16 of 16 proofs hold. A control run with one mutation
+replaced by a no-op reported that proof as not red (15 of 16).
 
 ### Typecheck
 
@@ -206,7 +246,8 @@ ambient types at all. The test file imports `node:test` and `node:assert`, so ad
 put it in `include` if you want it checked too.
 
 Verified clean on 2026-08-19 under `strict`, `noUnusedLocals`, `noUnusedParameters` and
-`noImplicitOverride` with TypeScript 5.7.
+`noImplicitOverride` with TypeScript 5.7, and again on 2026-12-05 for version 1.1 with
+TypeScript 6.0.3 locally (CI runs 5.7).
 
 ---
 
@@ -220,7 +261,12 @@ None of that is required to conform, and none of it is here. This file implement
 specification and nothing beyond it, which is the point: the vocabulary must be adoptable by
 something that is not RE-call, or it is not a specification at all.
 
-The two implementations disagree in exactly one place today, recorded as appendix note D of the
-spec: RE-call 0.9.5 does not detect an empty validity window and reports `expired` or
-`not_yet_valid` where this implementation reports `invalid_metadata`. Test vector 4 covers it.
-This file follows the specification.
+The empty window disagreement recorded as appendix note D of the spec is closed: RE-call 0.15.0
+reports `invalid_metadata` for it, as this file does.
+
+For the version 1.1 instant form, RE-call's reader (`recall.frontmatter.parse_bound`, in
+[RE-call#1630](https://github.com/GiulioDER/RE-call/pull/1630), not yet released as of
+2026-12-05) reads the same interpreted bounds as this file for every document of spec section
+11.2, and refuses the same two (checked 2026-12-05). It accepts more spellings than spec section
+5.4 does, for example `+0100` and a space in place of `T`. A document using one of them is read by
+RE-call and is `invalid_metadata` here. This file follows the specification.

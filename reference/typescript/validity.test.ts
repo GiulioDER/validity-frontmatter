@@ -1,8 +1,9 @@
 /**
- * Conformance tests for the Validity Frontmatter 1.0 TypeScript reference implementation.
+ * Conformance tests for the Validity Frontmatter 1.1 TypeScript reference implementation.
  *
- * Sections 11.1 to 11.11 are the specification's own test vectors, verbatim. Any implementation
- * in any language should reproduce them. Everything after that is implementation detail.
+ * Vectors 1 to 11 (specification section 11.1) and 12 to 21 (section 11.2) are the
+ * specification's own test vectors, verbatim. Any implementation in any language should
+ * reproduce them. Everything after them is implementation detail.
  *
  * Run:  node --experimental-strip-types --test validity.test.ts
  *   or: npx tsx --test validity.test.ts
@@ -117,6 +118,90 @@ test("vectors 10 and 11: every candidate of an ambiguous reference is marked", (
   assert.equal(results.get("archive/policy.md")?.verdict, "ambiguous_supersession");
   // The declaring document itself is unaffected.
   assert.equal(results.get("update.md")?.verdict, "ok");
+});
+
+/* ------------------------------------------------------------------ *
+ * Specification test vectors, version 1.1 (section 11.2)
+ *
+ * One document per behaviour, each evaluated alone. Every vector's red proof, a mutation of the
+ * parser under which its assertion fails, is listed in red-proof.ts and run by
+ *   node --experimental-strip-types red-proof.ts
+ * ------------------------------------------------------------------ */
+
+const INSTANT_SOURCES: Record<string, string> = {
+  "ahead.md": "valid_from: 2026-12-05T00:30:00+01:00",
+  "behind.md": "valid_from: 2026-12-04T20:00:00-08:00",
+  "zulu.md": "valid_from: 2026-12-05T09:00:00Z",
+  "naive.md": "valid_from: 2026-12-05T00:30:00",
+  "until.md": "valid_until: 2026-12-05T00:30:00+13:00",
+  "mixed.md": "valid_from: 2026-12-05\nvalid_until: 2026-12-04T22:00:00-03:00",
+  "dst.md": "valid_from: 2026-10-25T02:30:00+02:00\nvalid_until: 2026-10-25T02:10:00+01:00",
+  "empty.md": "valid_from: 2026-12-04T23:30:00-02:00\nvalid_until: 2026-12-05T01:00:00Z",
+};
+
+function instantDoc(id: string): ValidityDocument {
+  const lines = INSTANT_SOURCES[id];
+  assert.ok(lines, `no such document: ${id}`);
+  return parseDocument(id, `---\n${lines}\n---\n\nbody\n`).document;
+}
+
+function expectAlone(id: string, at: string, verdict: Verdict) {
+  const doc = instantDoc(id);
+  const result = evaluate(doc, buildGraph([doc]), { at: new Date(at) });
+  assert.equal(result.verdict, verdict, `${id} at ${at}: ${result.reason}`);
+}
+
+function boundsOf(id: string): [string | null, string | null] {
+  const { validFrom, validUntil } = instantDoc(id).validity;
+  return [validFrom?.toISOString() ?? null, validUntil?.toISOString() ?? null];
+}
+
+test("vector 12: an offset ahead of UTC is that instant, not its local day", () => {
+  assert.deepEqual(boundsOf("ahead.md"), ["2026-12-04T23:30:00.000Z", null]);
+  expectAlone("ahead.md", "2026-12-04T23:45:00Z", "ok");
+});
+
+test("vector 13: an instant start is not cut to the UTC day either", () => {
+  expectAlone("ahead.md", "2026-12-04T23:15:00Z", "not_yet_valid");
+});
+
+test("vector 14: an offset behind UTC is subtracted with its sign", () => {
+  assert.deepEqual(boundsOf("behind.md"), ["2026-12-05T04:00:00.000Z", null]);
+  expectAlone("behind.md", "2026-12-05T03:00:00Z", "not_yet_valid");
+});
+
+test("vector 15: Z is UTC, and an instant start is inclusive", () => {
+  assert.deepEqual(boundsOf("zulu.md"), ["2026-12-05T09:00:00.000Z", null]);
+  expectAlone("zulu.md", "2026-12-05T09:00:00Z", "ok");
+});
+
+test("vector 16: a date-time without an offset is invalid metadata", () => {
+  assert.match(instantDoc("naive.md").validity.invalid ?? "", /offset/);
+  expectAlone("naive.md", "2026-12-05T12:00:00Z", "invalid_metadata");
+});
+
+test("vector 17: an instant end is inclusive", () => {
+  assert.deepEqual(boundsOf("until.md"), [null, "2026-12-04T11:30:00.000Z"]);
+  expectAlone("until.md", "2026-12-04T11:30:00Z", "ok");
+});
+
+test("vector 18: an instant end is not stretched to the end of its day", () => {
+  expectAlone("until.md", "2026-12-04T11:30:00.001Z", "expired");
+});
+
+test("vector 19: a calendar start and an instant end compare as instants", () => {
+  assert.deepEqual(boundsOf("mixed.md"), ["2026-12-05T00:00:00.000Z", "2026-12-05T01:00:00.000Z"]);
+  expectAlone("mixed.md", "2026-12-05T00:30:00Z", "ok");
+});
+
+test("vector 20: two offsets of one zone across a DST change order as instants", () => {
+  assert.deepEqual(boundsOf("dst.md"), ["2026-10-25T00:30:00.000Z", "2026-10-25T01:10:00.000Z"]);
+  expectAlone("dst.md", "2026-10-25T01:00:00Z", "ok");
+});
+
+test("vector 21: an empty window built from instants is invalid metadata", () => {
+  assert.match(instantDoc("empty.md").validity.invalid ?? "", /empty/);
+  expectAlone("empty.md", "2026-12-05T00:30:00Z", "invalid_metadata");
 });
 
 test("an ambiguous reference produces no edge at all", () => {
@@ -256,6 +341,64 @@ test("dates must be zero padded and real", () => {
 
 test("a four digit year below 100 is not remapped onto 1900", () => {
   assert.equal(parseValidityDate("0026-02-01").getUTCFullYear(), 26);
+});
+
+const isoOf = (value: string, end = false) => parseValidityDate(value, end).toISOString();
+
+test("an instant accepts any fraction length and the offset -00:00", () => {
+  assert.equal(isoOf("2026-12-05T00:30:00.5+01:00"), "2026-12-04T23:30:00.500Z");
+  assert.equal(isoOf("2026-12-05T00:30:00.123Z"), "2026-12-05T00:30:00.123Z");
+  assert.equal(isoOf("2026-12-05T00:30:00-00:00"), "2026-12-05T00:30:00.000Z");
+});
+
+test("a fraction finer than a millisecond never widens the window", () => {
+  assert.equal(isoOf("2026-12-05T09:00:00.0001Z", false), "2026-12-05T09:00:00.001Z");
+  assert.equal(isoOf("2026-12-05T09:00:00.0009Z", true), "2026-12-05T09:00:00.000Z");
+  assert.equal(isoOf("2026-12-05T09:00:00.1230000Z", false), "2026-12-05T09:00:00.123Z");
+});
+
+test("an instant may cross into another day, month or year in UTC", () => {
+  assert.equal(isoOf("2027-01-01T00:30:00+01:00"), "2026-12-31T23:30:00.000Z");
+  assert.equal(isoOf("2026-12-31T23:30:00-01:00"), "2027-01-01T00:30:00.000Z");
+});
+
+test("only the one RFC 3339 spelling of section 5.4 is accepted", () => {
+  for (const refused of [
+    "2026-12-05T00:30:00", // no offset
+    "2026-12-05T00:30:00.250", // no offset, with a fraction
+    "2026-12-05 00:30:00", // no offset, space separator
+    "2026-12-05T00:30", // no offset, no seconds
+    "2026-12-05 00:30:00+01:00", // space for T
+    "2026-12-05t00:30:00Z", // lower case t
+    "2026-12-05T00:30:00z", // lower case z
+    "2026-12-05T00:30:00+0100", // offset without its colon
+    "2026-12-05T00:30:00+01", // offset without minutes
+    "2026-12-05T00:30+01:00", // no seconds
+    "20261205T003000Z", // basic format
+    "2026-W49-6T00:30:00Z", // week date
+    "2026-12-05T00:30:00,5Z", // comma fraction
+    "2026-12-05T23:59:60Z", // leap second
+    "2026-12-05T24:00:00Z", // hour out of range
+    "2026-12-05T00:60:00Z", // minute out of range
+    "2026-12-05T00:30:00+24:00", // offset hour out of range
+    "2026-12-05T00:30:00+01:60", // offset minute out of range
+    "2026-02-30T00:30:00Z", // not a real date
+    "2026-12-05T00:30:00 Europe/Rome", // zone name
+  ]) {
+    assert.throws(() => parseValidityDate(refused), undefined, refused);
+  }
+});
+
+test("the refusal of a date-time without an offset says what is missing", () => {
+  assert.throws(() => parseValidityDate("2026-12-05T00:30:00"), /needs its offset/);
+  assert.throws(() => parseValidityDate("2026-12-05 00:30"), /needs its offset/);
+  assert.throws(() => parseValidityDate("next week"), /expected YYYY-MM-DD/);
+});
+
+test("a quoted instant is read like an unquoted one", () => {
+  const properties = readValidity('---\nvalid_from: "2026-12-05T00:30:00+01:00"\n---\n');
+  assert.equal(properties.invalid, null);
+  assert.equal(properties.validFrom?.toISOString(), "2026-12-04T23:30:00.000Z");
 });
 
 test("a malformed date is invalid metadata, not a crash", () => {

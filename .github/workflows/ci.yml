@@ -29,8 +29,11 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Conformance tests (includes all 11 specification vectors)
+      - name: Conformance tests (includes all 21 specification vectors)
         run: node --experimental-strip-types --test validity.test.ts
+
+      - name: Red proof (each 1.1 test fails under a mutation of the parser)
+        run: node --experimental-strip-types red-proof.ts
 
       - name: Typecheck under strict
         run: npx --yes -p typescript@5.7 tsc --noEmit -p tsconfig.json

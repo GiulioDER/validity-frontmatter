@@ -1,21 +1,21 @@
 /**
- * Validity Frontmatter 1.0 — TypeScript reference implementation.
+ * Validity Frontmatter 1.1: TypeScript reference implementation.
  *
- * Spec: ../../spec/1.0.md
+ * Spec: ../../spec/1.1.md
  * License: MIT. Copy this file into your project; there is nothing to install.
  *
  * Zero dependencies. No Node APIs, no filesystem, no clock reads except the caller's own.
  * Every function here is pure, so this runs unchanged in a browser, in Electron, in an
  * Obsidian plugin (desktop and mobile alike), in a service worker, or under Node.
  *
- * Conformance: Level 3 (bi-temporal evaluator). Levels 1 and 2 are the same code paths with
- * `recordedAt` and `knownAsOf` left unset.
+ * Conformance: version 1.1, Level 3 (bi-temporal evaluator). Levels 1 and 2 are the same code
+ * paths with `recordedAt` and `knownAsOf` left unset.
  *
- * Two deliberate deviations from the specification's wording, both documented in the README:
+ * Two choices the specification leaves to the implementation, both documented in the README:
  *
- *   1. `valid_until` closes at 23:59:59.999 rather than 23:59:59.999999, because a JavaScript
- *      Date has millisecond resolution. The difference is unobservable to any caller whose
- *      clock is also a Date.
+ *   1. Millisecond resolution, because a JavaScript Date has no finer one. As section 5.4
+ *      requires, a finer fraction never widens a window: a calendar `valid_until` closes at
+ *      23:59:59.999, an instant start rounds up and an instant end rounds down.
  *   2. Fan-in among undated claims is broken by sorting on document id, which the spec leaves
  *      to the implementation and requires it to document. See `pickClaim`.
  */
@@ -245,33 +245,95 @@ function parseMapping(lines: readonly string[]): Map<string, string[]> {
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /**
- * Parse a strict `YYYY-MM-DD` date as UTC.
- *
- * `endOfDay` selects the inclusive end bound (23:59:59.999) rather than the inclusive start
- * (00:00:00.000). Throws on anything that is not a real, zero-padded calendar date, so
- * `2026-2-1` and `2026-02-30` are both rejected.
+ * The one spelling of an instant that specification section 5.4 accepts: RFC 3339 `date-time`,
+ * upper case `T` and `Z`, seconds required, an optional fraction after a full stop, and an
+ * offset of `Z` or `+HH:MM` / `-HH:MM` with its colon.
  */
-export function parseValidityDate(value: string, endOfDay = false): Date {
-  const m = value.trim().match(ISO_DATE);
-  if (!m) throw new Error(`expected YYYY-MM-DD, got ${JSON.stringify(value)}`);
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const day = Number(m[3]);
+const INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 
+/**
+ * A date followed by a time and nothing that could be an offset. Recognised only to give the
+ * refusal its precise reason, since this is the form section 5.4 most needs writers to fix.
+ */
+const NAIVE_DATE_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
+/** A real Gregorian date at the given UTC time of day, or null when the date does not exist. */
+function utcDate(year: number, month: number, day: number, ms: number): Date | null {
   // setUTCFullYear rather than Date.UTC, because Date.UTC maps a two-digit year onto 1900 and
   // a four-digit regex still admits `0026`.
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
-  date.setUTCHours(endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
-
   if (
     date.getUTCFullYear() !== year ||
     date.getUTCMonth() !== month - 1 ||
     date.getUTCDate() !== day
   ) {
-    throw new Error(`not a real calendar date: ${JSON.stringify(value)}`);
+    return null;
   }
-  return date;
+  return new Date(date.getTime() + ms);
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/**
+ * Parse one validity bound, in either form of specification section 5.4, as a UTC `Date`.
+ *
+ * A calendar date `YYYY-MM-DD` is a UTC day: its first millisecond, or with `end` (a
+ * `valid_until`) its last. An instant `YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM)` is exactly that
+ * instant whichever bound it is, and `end` only picks the rounding of a fraction finer than a
+ * millisecond, so that the window never widens: a start rounds up, an end rounds down.
+ *
+ * Throws on every other value. That includes `2026-2-1` and `2026-02-30`, and above all a
+ * date-time without an offset, which is never read as UTC or as any other zone.
+ */
+export function parseValidityDate(value: string, end = false): Date {
+  const text = value.trim();
+
+  const d = text.match(ISO_DATE);
+  if (d) {
+    const date = utcDate(Number(d[1]), Number(d[2]), Number(d[3]), end ? DAY - 1 : 0);
+    if (date === null) throw new Error(`not a real calendar date: ${JSON.stringify(value)}`);
+    return date;
+  }
+
+  const t = text.match(INSTANT);
+  if (!t) {
+    if (NAIVE_DATE_TIME.test(text)) {
+      throw new Error(
+        `a date-time needs its offset, such as Z or +01:00, got ${JSON.stringify(value)}`,
+      );
+    }
+    throw new Error(
+      `expected YYYY-MM-DD, or a date-time with its offset, got ${JSON.stringify(value)}`,
+    );
+  }
+
+  const [hour, minute, second] = [Number(t[4]), Number(t[5]), Number(t[6])];
+  const offsetHours = t[9] === undefined ? 0 : Number(t[9]);
+  const offsetMinutes = t[10] === undefined ? 0 : Number(t[10]);
+  if (hour > 23 || minute > 59 || second > 59 || offsetHours > 23 || offsetMinutes > 59) {
+    throw new Error(`time or offset out of range: ${JSON.stringify(value)}`);
+  }
+
+  const fraction = t[7] ?? "";
+  const wholeMs = Number(fraction.slice(0, 3).padEnd(3, "0"));
+  const finer = /[1-9]/.test(fraction.slice(3));
+  const ms = wholeMs + (finer && !end ? 1 : 0);
+
+  const wallClock = utcDate(
+    Number(t[1]),
+    Number(t[2]),
+    Number(t[3]),
+    hour * HOUR + minute * MINUTE + second * 1000 + ms,
+  );
+  if (wallClock === null) throw new Error(`not a real calendar date: ${JSON.stringify(value)}`);
+
+  const sign = t[8] === "-" ? -1 : 1;
+  const offset = sign * (offsetHours * HOUR + offsetMinutes * MINUTE);
+  return new Date(wallClock.getTime() - offset);
 }
 
 /**
@@ -619,6 +681,7 @@ export function isCurrent(verdict: Verdict): boolean {
   return !NOT_CURRENT.has(verdict);
 }
 
+/** A bound or a clock reading in UTC, to the millisecond, since a bound may be an instant. */
 function iso(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  return date.toISOString();
 }
