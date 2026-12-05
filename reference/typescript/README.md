@@ -262,11 +262,19 @@ that proof as not red (one fewer than all).
 
 ```bash
 npx --yes -p typescript@5.7 tsc --noEmit -p tsconfig.json
+npm install --no-package-lock
+npm run typecheck:test
 ```
 
 `tsconfig.json` covers `validity.ts` only, because the library has zero dependencies and needs no
-ambient types at all. The test file imports `node:test` and `node:assert`, so add `@types/node` and
-put it in `include` if you want it checked too.
+ambient types at all. `tsconfig.test.json` extends it and adds `validity.test.ts` and
+`red-proof.ts`, which import Node built-in modules (`node:test`, `node:assert`, `node:fs` and
+others), so it needs `@types/node`, the one devDependency, which never reaches a consumer of
+`validity.ts`. CI runs both checks.
+
+Verified 2026-12-05 with TypeScript 5.7.3 and `@types/node` 22.20.7: both checks clean. A
+deliberate type error appended to `validity.test.ts` failed the test check with TS2322 while
+`tsconfig.json` still passed.
 
 Verified clean on 2026-08-19 under `strict`, `noUnusedLocals`, `noUnusedParameters` and
 `noImplicitOverride` with TypeScript 5.7, and again on 2026-12-05 for version 2.0 with

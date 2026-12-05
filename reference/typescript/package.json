@@ -11,6 +11,10 @@
   "scripts": {
     "test": "node --experimental-strip-types --test validity.test.ts",
     "red-proof": "node --experimental-strip-types red-proof.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "typecheck:test": "npx --yes -p typescript@5.7 tsc --noEmit -p tsconfig.test.json"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7"
   }
 }

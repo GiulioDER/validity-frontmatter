@@ -46,6 +46,8 @@ Section 16.1 of the specification lists every one.
   `terminalSuccessor` takes the evaluation instant and applies the successor window rule; 135
   tests, the B rows read from the specification itself; `red-proof.ts` shows each new test failing
   under a mutation of the reader (99 proofs from 83 mutations), and CI runs it.
+- CI now typechecks `validity.test.ts` and `red-proof.ts` too, under `tsconfig.test.json` with
+  `@types/node` as the only devDependency; `validity.ts` keeps zero runtime dependencies.
 
 ## 1.0.0 — 2026-08-19
 

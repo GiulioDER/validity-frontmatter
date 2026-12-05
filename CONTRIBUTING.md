@@ -48,12 +48,14 @@ reference implementation usable as a reference:
   globals used are `Date`, `Map` and `Set`. This is what lets a plugin depending on it run on
   mobile, where Node is unavailable.
 
-Run both before opening a pull request:
+Run these before opening a pull request:
 
 ```bash
 cd reference/typescript
 node --experimental-strip-types --test validity.test.ts
 npx --yes -p typescript@5.7 tsc --noEmit -p tsconfig.json
+npm install --no-package-lock
+npm run typecheck:test
 ```
 
 Node 22.6 or newer. On Node 23 and later the flag is unnecessary.
