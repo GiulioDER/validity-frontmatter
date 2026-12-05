@@ -43,15 +43,25 @@ valid_until: 2026-12-31
 ---
 ```
 
+A bound may also be an exact instant with its offset, for writers that hold one, such as an issue
+tracker copying a record's creation time:
+
+```yaml
+valid_from: 2026-12-05T00:30:00+01:00
+```
+
 | Key | Means |
 |---|---|
 | `supersedes` | This document replaces the one referenced. |
-| `valid_from` | The content began to be true on this date. Inclusive. |
-| `valid_until` | The content stopped being true after this date. Inclusive. |
+| `valid_from` | The content began to be true on this date (a UTC day), or at this instant. Inclusive. |
+| `valid_until` | The content stopped being true after this date (a UTC day), or after this instant. Inclusive. |
 
-All three are optional. A document declaring none of them is unconstrained, which is the normal
-case and never an error. Unknown keys are ignored, so this coexists with Obsidian Properties,
-Jekyll, Hugo, Dataview and anything else already in your frontmatter.
+Other spellings of the same day or instant, such as `+0100`, `2026-2-1` or `2026-W49-6`, are read as
+well. A date-time without an offset is refused rather than guessed at, since reading it as UTC would
+move the bound by the writer's offset. All three keys are optional. A document declaring none of them is
+unconstrained, which is the normal case and never an error. Unknown keys are ignored, so this
+coexists with Obsidian Properties, Jekyll, Hugo, Dataview and anything else already in your
+frontmatter.
 
 References are forgiving about form and strict about ambiguity. `target`, `target.md`, `[target]`,
 `[[target]]` and `notes/target.md` all designate the same document. A reference matching **two**
@@ -71,7 +81,7 @@ Exactly one verdict per document, from seven:
 | `not_yet_valid` | Before `valid_from`. |
 | `not_yet_known` | Had not been recorded yet, at the point in time being asked about. |
 | `ambiguous_supersession` | A reference resolves to this document and at least one other. |
-| `invalid_metadata` | A date is unparseable, or the declared window is empty. |
+| `invalid_metadata` | A date or instant is unparseable, or the declared window is empty. |
 
 Every one of those is derivable from declared metadata and two clocks. **No verdict depends on a
 score, a model, an embedding or a database**, which is the whole point: a note-taking app can
@@ -81,17 +91,17 @@ implement this specification completely, with a YAML parser and a `Date`.
 
 ## Read it
 
-**→ [The specification, version 1.0](spec/1.0.md)**
+**→ [The specification, version 2.0](spec/2.0.md)**
 
-Sixteen sections, eleven executable test vectors, and an appendix that states the approach's
-measured weakness rather than hiding it.
+Sixteen sections, ninety-eight executable test vectors, and an appendix that states the approach's
+measured weakness rather than hiding it. [Version 1.0](spec/1.0.md) stays available unchanged.
 
 ## Implement it
 
-| Language | Level | |
+| Language | Version and level | |
 |---|---|---|
-| **TypeScript** | 3 | [reference/typescript](reference/typescript/) — one file, zero dependencies, MIT. Runs in a browser, in Node, and in an Obsidian plugin on desktop **and mobile**. |
-| **Python** | 3 | [RE-call](https://github.com/GiulioDER/RE-call), the engine this was extracted from. Apache-2.0. |
+| **TypeScript** | 2.0, Level 3 | [reference/typescript](reference/typescript/): one file, zero dependencies, MIT. Runs in a browser, in Node, and in an Obsidian plugin on desktop **and mobile**. |
+| **Python** | 1.0, Level 3 (2.0 in review) | [RE-call](https://github.com/GiulioDER/RE-call), the engine this was extracted from. Apache-2.0. |
 
 Three conformance levels, so adoption can be incremental:
 
@@ -112,10 +122,11 @@ required.
 
 ## Status and versioning
 
-Version **1.0.0**, draft. Stable enough to implement.
+Version **2.0.0**, draft. Stable enough to implement.
 
 - A change to a normative rule requires a **major** version and MUST arrive with a test vector.
-- A new optional key or an added test vector is a **minor** version.
+- A new optional key, a new optional value form that leaves every existing value's meaning
+  unchanged, or an added test vector is a **minor** version.
 - Wording, examples and clarifications are a **patch**.
 
 The specification will not claim any key beginning `x_`, so that is a safe namespace for your own
@@ -128,7 +139,7 @@ long-running research agent whose memory outgrew its context window and started 
 repeating conclusions it had already disproved. Every rule here exists because that system failed a
 specific way without it.
 
-The honest limitation is stated in the specification's [appendix note A](spec/1.0.md): this
+The honest limitation is stated in the specification's [appendix note A](spec/2.0.md): this
 vocabulary requires a human to write `supersedes:`, and on the corpus it was designed against, 2
 documents in 792 did so while 60 closed a decision only in prose. It buys precision on the edges it
 has and pays for it in coverage. That trade is deliberate, because a confidently wrong supersession

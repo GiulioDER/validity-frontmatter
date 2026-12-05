@@ -20,7 +20,7 @@ specific enough to be normative. Propose it as a non-normative note instead.
 | Change | Version |
 |---|---|
 | A normative rule changes meaning | **major** |
-| A new optional key, or an added test vector | **minor** |
+| A new optional key, a new optional value form that leaves every existing value's meaning unchanged, or an added test vector | **minor** |
 | Wording, examples, clarifications, typos | **patch** |
 
 The specification will never claim a key beginning `x_`. That namespace is yours.
@@ -48,12 +48,14 @@ reference implementation usable as a reference:
   globals used are `Date`, `Map` and `Set`. This is what lets a plugin depending on it run on
   mobile, where Node is unavailable.
 
-Run both before opening a pull request:
+Run these before opening a pull request:
 
 ```bash
 cd reference/typescript
 node --experimental-strip-types --test validity.test.ts
 npx --yes -p typescript@5.7 tsc --noEmit -p tsconfig.json
+npm install --no-package-lock
+npm run typecheck:test
 ```
 
 Node 22.6 or newer. On Node 23 and later the flag is unnecessary.
@@ -75,9 +77,9 @@ says. An undocumented deviation is a bug in someone else's code six months from 
 This is the most valuable issue you can open. If the TypeScript reference and the Python engine
 disagree about a document, at least one of them is wrong and possibly the specification is.
 
-One such disagreement is already known and recorded as appendix note D: RE-call 0.9.5 does not
-detect an empty validity window. The specification states the intended behaviour, test vector 4
-covers it, and the implementation is expected to follow.
+One such disagreement was recorded as appendix note D: RE-call 0.9.5 did not detect an empty
+validity window. The specification stated the intended behaviour, test vector 4 covered it, and
+RE-call 0.15.0 followed.
 
 ## Code of conduct
 

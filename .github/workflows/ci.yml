@@ -29,11 +29,20 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - name: Conformance tests (includes all 11 specification vectors)
+      - name: Conformance tests (includes all 32 specification vectors and the 66 bound value vectors)
         run: node --experimental-strip-types --test validity.test.ts
+
+      - name: Red proof (each 2.0 test fails under a mutation of the reader)
+        run: node --experimental-strip-types red-proof.ts
 
       - name: Typecheck under strict
         run: npx --yes -p typescript@5.7 tsc --noEmit -p tsconfig.json
+
+      - name: Install the Node type declarations the tests need (the only devDependency)
+        run: npm install --no-package-lock --no-audit --no-fund
+
+      - name: Typecheck the tests and the red proof under strict
+        run: npx --yes -p typescript@5.7 tsc --noEmit -p tsconfig.test.json
 
   no-dependencies:
     name: The reference implementation stays dependency free
@@ -58,9 +67,16 @@ jobs:
             exit 1
           fi
 
-      - name: No dependencies declared
+      # @types/node is allowed as the one devDependency: the tests import node:test and node:assert,
+      # and a devDependency never reaches a consumer of validity.ts.
+      - name: No runtime dependencies declared, and no devDependency but @types/node
         run: |
-          if grep -qE '"(dependencies|devDependencies|peerDependencies)"' reference/typescript/package.json; then
-            echo "::error::reference/typescript/package.json must declare no dependencies"
+          if grep -qE '"(dependencies|peerDependencies|optionalDependencies|bundleDependencies|bundledDependencies)"' reference/typescript/package.json; then
+            echo "::error::reference/typescript/package.json must declare no runtime dependencies"
+            exit 1
+          fi
+          dev=$(node -p 'Object.keys(require("./reference/typescript/package.json").devDependencies ?? {}).join(" ")')
+          if [ -n "$dev" ] && [ "$dev" != "@types/node" ]; then
+            echo "::error::the only devDependency allowed is @types/node, found: $dev"
             exit 1
           fi

@@ -1,8 +1,9 @@
 {
-  "//": "The library itself has zero dependencies, so it typechecks with no @types at all. The test file imports node:test and node:assert; add @types/node to include it here.",
+  "//": "The library itself has zero dependencies, so it typechecks with no @types at all. The test and red-proof files are checked by tsconfig.test.json, which extends this one and adds @types/node.",
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022"],
+    "types": [],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,

@@ -1,23 +1,23 @@
 /**
- * Validity Frontmatter 1.0 — TypeScript reference implementation.
+ * Validity Frontmatter 2.0: TypeScript reference implementation.
  *
- * Spec: ../../spec/1.0.md
+ * Spec: ../../spec/2.0.md
  * License: MIT. Copy this file into your project; there is nothing to install.
  *
  * Zero dependencies. No Node APIs, no filesystem, no clock reads except the caller's own.
  * Every function here is pure, so this runs unchanged in a browser, in Electron, in an
  * Obsidian plugin (desktop and mobile alike), in a service worker, or under Node.
  *
- * Conformance: Level 3 (bi-temporal evaluator). Levels 1 and 2 are the same code paths with
- * `recordedAt` and `knownAsOf` left unset.
+ * Conformance: version 2.0, Level 3 (bi-temporal evaluator). Levels 1 and 2 are the same code
+ * paths with `recordedAt` and `knownAsOf` left unset.
  *
- * Two deliberate deviations from the specification's wording, both documented in the README:
+ * Two choices the specification leaves to the implementation, both documented in the README:
  *
- *   1. `valid_until` closes at 23:59:59.999 rather than 23:59:59.999999, because a JavaScript
- *      Date has millisecond resolution. The difference is unobservable to any caller whose
- *      clock is also a Date.
+ *   1. Millisecond resolution, because a JavaScript Date has no finer one. As section 5.4
+ *      requires, a finer fraction never widens a window: a calendar `valid_until` closes at
+ *      23:59:59.999, an instant start rounds up and an instant end rounds down.
  *   2. Fan-in among undated claims is broken by sorting on document id, which the spec leaves
- *      to the implementation and requires it to document. See `pickClaim`.
+ *      to the implementation and requires it to document. See `preferClaim`.
  */
 
 /* ------------------------------------------------------------------ *
@@ -45,7 +45,7 @@ export interface ValidityProperties {
   /**
    * Non-null when a declared property could not be parsed, or when the declared window is
    * empty. A document carrying this MUST evaluate to `invalid_metadata`, and the string is
-   * the human-readable reason.
+   * the human-readable reason. It never empties `supersedes` (specification section 7.4).
    */
   invalid: string | null;
 }
@@ -83,7 +83,12 @@ export interface SupersessionGraph {
   dangling: Array<{ from: string; reference: string }>;
   /** Self-references, which are always an authoring mistake (section 6.3). */
   selfClaims: Array<{ from: string; reference: string }>;
+  /** document id -> its own window, which decides when it may replace another (section 9.3). */
+  windows: Map<string, ValidityWindow>;
 }
+
+/** A document's window as read: both bounds, and why it cannot be read, if it cannot. */
+export type ValidityWindow = Omit<ValidityProperties, "supersedes">;
 
 export interface EvaluateOptions {
   /** Evaluation instant (valid time). Defaults to the moment of the call. */
@@ -242,59 +247,156 @@ function parseMapping(lines: readonly string[]): Map<string, string[]> {
   return out;
 }
 
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/**
+ * The date part of a bound (specification section 5.4): an extended calendar date whose month
+ * and day may drop a leading zero, a basic calendar date, or an ISO week date in extended or
+ * basic form. Matched as a prefix; what follows decides whether the value is a day or an instant.
+ */
+const DATE =
+  /^(?:(\d{4})-(\d{1,2})-(\d{1,2})|(\d{4})(\d{2})(\d{2})|(\d{4})-W(\d{2})-(\d)|(\d{4})W(\d{2})(\d))/;
+
+/** A time, extended or basic, with a fraction on the seconds only. */
+const TIME =
+  String.raw`(?:(\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?|(\d{2})(?:(\d{2})(?:(\d{2})(?:[.,](\d+))?)?)?)`;
+
+/** An offset: `Z` or `z`, or a sign and hours, then minutes and seconds, extended or basic. */
+const OFFSET = String.raw`(Z|z|[+-]\d{2}(?::\d{2}(?::\d{2})?|\d{2}(?:\d{2})?)?)`;
+
+/** What follows the separator in an instant: the time, then its offset, then nothing. */
+const TIME_OFFSET = new RegExp(`^${TIME}${OFFSET}$`);
 
 /**
- * Parse a strict `YYYY-MM-DD` date as UTC.
- *
- * `endOfDay` selects the inclusive end bound (23:59:59.999) rather than the inclusive start
- * (00:00:00.000). Throws on anything that is not a real, zero-padded calendar date, so
- * `2026-2-1` and `2026-02-30` are both rejected.
+ * A time with nothing after it. Recognised only to give the refusal its precise reason, since a
+ * date-time without an offset is the form section 5.4 most needs writers to fix.
  */
-export function parseValidityDate(value: string, endOfDay = false): Date {
-  const m = value.trim().match(ISO_DATE);
-  if (!m) throw new Error(`expected YYYY-MM-DD, got ${JSON.stringify(value)}`);
-  const year = Number(m[1]);
-  const month = Number(m[2]);
-  const day = Number(m[3]);
+const TIME_ONLY = new RegExp(`^${TIME}$`);
 
+/** The characters section 5.4 accepts between the date and the time. */
+const SEPARATORS = new Set(["T", "t", " "]);
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** 00:00 UTC of a real Gregorian date, in epoch milliseconds, or null when it does not exist. */
+function calendarDay(year: number, month: number, day: number): number | null {
   // setUTCFullYear rather than Date.UTC, because Date.UTC maps a two-digit year onto 1900 and
   // a four-digit regex still admits `0026`.
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
-  date.setUTCHours(endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0, endOfDay ? 999 : 0);
-
   if (
     date.getUTCFullYear() !== year ||
     date.getUTCMonth() !== month - 1 ||
     date.getUTCDate() !== day
   ) {
-    throw new Error(`not a real calendar date: ${JSON.stringify(value)}`);
+    return null;
   }
-  return date;
+  return date.getTime();
 }
 
 /**
- * Read the three validity properties out of a document's raw text.
+ * 00:00 UTC of an ISO 8601 week date, or null when the week or the weekday does not exist.
  *
- * A document with no frontmatter block, or a block declaring none of the three keys, is
- * unconstrained. That is the normal case and is never an error.
- *
- * A malformed date, or a window whose start is after its end, sets `invalid`. The caller does
- * not have to check it: `evaluate` reports `invalid_metadata` for any document carrying one.
+ * Week 1 is the week holding 4 January, and a week belongs to the year that holds its Thursday,
+ * so week 53 exists only in a year whose 53rd Thursday is still in that year.
  */
-export function readValidity(text: string): ValidityProperties {
-  const unconstrained: ValidityProperties = {
-    validFrom: null,
-    validUntil: null,
-    supersedes: [],
-    invalid: null,
+function weekDay(year: number, week: number, weekday: number): number | null {
+  if (week < 1 || weekday < 1 || weekday > 7) return null;
+  const jan4 = calendarDay(year, 1, 4);
+  if (jan4 === null) return null;
+  const mondayOfWeek1 = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY;
+  const monday = mondayOfWeek1 + (week - 1) * 7 * DAY;
+  if (new Date(monday + 3 * DAY).getUTCFullYear() !== year) return null;
+  return monday + (weekday - 1) * DAY;
+}
+
+/** 00:00 UTC of the date a `DATE` match names, or null when that date does not exist. */
+function dayOf(m: RegExpMatchArray): number | null {
+  const n = (i: number) => Number(m[i]);
+  if (m[1] !== undefined) return calendarDay(n(1), n(2), n(3));
+  if (m[4] !== undefined) return calendarDay(n(4), n(5), n(6));
+  if (m[7] !== undefined) return weekDay(n(7), n(8), n(9));
+  return weekDay(n(10), n(11), n(12));
+}
+
+/** Signed offset in milliseconds, or null when a field is out of range. */
+function offsetOf(text: string): number | null {
+  if (text === "Z" || text === "z") return 0;
+  const digits = text.slice(1).replace(/:/g, "");
+  const hours = Number(digits.slice(0, 2));
+  const minutes = Number(digits.slice(2, 4) || "0");
+  const seconds = Number(digits.slice(4, 6) || "0");
+  if (hours > 23 || minutes > 59 || seconds > 59) return null;
+  const sign = text[0] === "-" ? -1 : 1;
+  return sign * (hours * HOUR + minutes * MINUTE + seconds * 1000);
+}
+
+/**
+ * Parse one validity bound as a UTC `Date`, by the grammar of specification section 5.4.
+ *
+ * A date alone is a UTC day: its first millisecond, or with `end` (a `valid_until`) its last.
+ * A date, a separator, a time and an offset are exactly that instant whichever bound it is, and
+ * `end` only picks the rounding of a fraction finer than a millisecond, so that the window never
+ * widens: a start rounds up, an end rounds down.
+ *
+ * The grammar is forgiving about form: `2026-2-1`, `20261205`, `2026-W49-6`, a space or a lower
+ * case `t` for the separator, a time without seconds, a basic time, a comma fraction, `z`, and
+ * offsets such as `+0100`, `+01` or `+01:00:30` are all read. It throws on every value that would
+ * need a guess, above all a date-time without an offset, which is never read as UTC or in any
+ * other zone, and on every value that does not name a real date and time.
+ */
+export function parseValidityDate(value: string, end = false): Date {
+  const text = value.trim();
+  const refuse = (why: string): never => {
+    throw new Error(`${why}, got ${JSON.stringify(value)}`);
   };
 
-  const span = frontmatterSpan(text);
-  if (span === null) return unconstrained;
+  const d = text.match(DATE);
+  if (!d) return refuse("expected a date such as 2026-12-05, or a date-time with its offset");
+  const day = dayOf(d);
+  const rest = text.slice(d[0].length);
 
-  const mapping = parseMapping(text.split("\n").slice(1, span));
+  if (rest === "") {
+    if (day === null) return refuse("not a real calendar date");
+    return new Date(day + (end ? DAY - 1 : 0));
+  }
+
+  if (!SEPARATORS.has(rest[0])) {
+    return refuse("expected T, t or a space between the date and the time");
+  }
+  const t = rest.slice(1).match(TIME_OFFSET);
+  if (!t) {
+    if (TIME_ONLY.test(rest.slice(1))) {
+      return refuse("a date-time needs its offset, such as Z or +01:00");
+    }
+    return refuse("expected a time such as 00:30:00 followed by an offset such as Z or +01:00");
+  }
+  if (day === null) return refuse("not a real calendar date");
+
+  const ext = t[1] !== undefined;
+  const hour = Number(ext ? t[1] : t[5]);
+  const minute = Number((ext ? t[2] : t[6]) ?? "0");
+  const second = Number((ext ? t[3] : t[7]) ?? "0");
+  const fraction = (ext ? t[4] : t[8]) ?? "";
+  const endOfDay = hour === 24 && minute === 0 && second === 0 && !/[1-9]/.test(fraction);
+  if ((hour > 23 && !endOfDay) || minute > 59 || second > 59) {
+    return refuse("time out of range");
+  }
+
+  const offset = offsetOf(t[9]);
+  if (offset === null) return refuse("offset out of range");
+
+  const wholeMs = Number(fraction.slice(0, 3).padEnd(3, "0"));
+  const finer = /[1-9]/.test(fraction.slice(3));
+  const ms = wholeMs + (finer && !end ? 1 : 0);
+
+  const wallClock = day + hour * HOUR + minute * MINUTE + second * 1000 + ms;
+  return new Date(wallClock - offset);
+}
+
+/** Read `valid_from` and `valid_until` from a parsed mapping. Never throws. */
+function readWindow(mapping: Map<string, string[]>): ValidityWindow {
+  const unbounded = { validFrom: null, validUntil: null };
 
   let validFrom: Date | null = null;
   let validUntil: Date | null = null;
@@ -305,29 +407,46 @@ export function readValidity(text: string): ValidityProperties {
   try {
     if (rawFrom !== undefined) validFrom = parseValidityDate(rawFrom, false);
   } catch (err) {
-    return { ...unconstrained, invalid: `bad valid_from: ${(err as Error).message}` };
+    return { ...unbounded, invalid: `bad valid_from: ${(err as Error).message}` };
   }
   try {
     if (rawUntil !== undefined) validUntil = parseValidityDate(rawUntil, true);
   } catch (err) {
-    return { ...unconstrained, invalid: `bad valid_until: ${(err as Error).message}` };
+    return { ...unbounded, invalid: `bad valid_until: ${(err as Error).message}` };
   }
 
   if (validFrom !== null && validUntil !== null && validFrom.getTime() > validUntil.getTime()) {
     return {
       validFrom,
       validUntil,
-      supersedes: [],
       invalid: "empty validity window: valid_from is after valid_until",
     };
   }
 
-  return {
-    validFrom,
-    validUntil,
-    supersedes: mapping.get("supersedes") ?? [],
-    invalid: null,
-  };
+  return { validFrom, validUntil, invalid: null };
+}
+
+/**
+ * Read the three validity properties out of a document's raw text.
+ *
+ * A document with no frontmatter block, or a block declaring none of the three keys, is
+ * unconstrained. That is the normal case and is never an error.
+ *
+ * A malformed date, or a window whose start is after its end, sets `invalid`. The caller does
+ * not have to check it: `evaluate` reports `invalid_metadata` for any document carrying one.
+ *
+ * `supersedes` is read whether or not the window can be (specification section 7.4). An
+ * unreadable window decides the declaring document's own verdict and nothing else, so the
+ * document it replaces is still reported `superseded` rather than served as `ok`.
+ */
+export function readValidity(text: string): ValidityProperties {
+  const span = frontmatterSpan(text);
+  if (span === null) {
+    return { validFrom: null, validUntil: null, supersedes: [], invalid: null };
+  }
+
+  const mapping = parseMapping(text.split("\n").slice(1, span));
+  return { ...readWindow(mapping), supersedes: mapping.get("supersedes") ?? [] };
 }
 
 /** Convenience: read validity and return the body with the frontmatter block removed. */
@@ -393,8 +512,11 @@ export function buildGraph(documents: readonly ValidityDocument[]): Supersession
   const ambiguous = new Set<string>();
   const dangling: Array<{ from: string; reference: string }> = [];
   const selfClaims: Array<{ from: string; reference: string }> = [];
+  const windows = new Map<string, ValidityWindow>();
 
   for (const doc of documents) {
+    const { validFrom, validUntil, invalid } = doc.validity;
+    windows.set(doc.id, { validFrom, validUntil, invalid });
     for (const reference of doc.validity.supersedes) {
       const matches = byKey.get(resolutionKey(reference)) ?? [];
 
@@ -422,80 +544,125 @@ export function buildGraph(documents: readonly ValidityDocument[]): Supersession
     }
   }
 
-  return { claims, ambiguous, dangling, selfClaims };
+  return { claims, ambiguous, dangling, selfClaims, windows };
 }
 
 /**
- * Choose one claim where several documents supersede the same target (section 7.3).
+ * Order the claims on one target (section 7.3), the preferred first.
  *
  * The specification requires an implementation that reduces to a single successor to document
- * its rule. This one is: **among eligible claims, the latest asserted wins; an undated claim
- * loses to any dated one; ties and all-undated sets are broken by document id ascending, so
- * the result is deterministic.**
+ * its rule. This one is: **among eligible claims, the latest asserted is preferred; an undated
+ * claim loses to any dated one; ties and all-undated sets are broken by document id ascending,
+ * so the result is deterministic.** The chain follows the preferred claim at each step; the
+ * others are searched, in this order, only under the window rule (see `terminalSuccessor`).
  *
  * Undated losing to dated is deliberate. An undated claim still APPLIES (section 8.3), it just
  * carries no evidence about recency, so it should not displace a claim that does.
  */
-function pickClaim(candidates: readonly Claim[]): Claim {
-  return candidates.reduce((best, candidate) => {
-    const a = candidate.assertedAt;
-    const b = best.assertedAt;
-    if (a !== null && b === null) return candidate;
-    if (a === null && b !== null) return best;
-    if (a !== null && b !== null && a.getTime() !== b.getTime()) {
-      return a.getTime() > b.getTime() ? candidate : best;
-    }
-    return candidate.by < best.by ? candidate : best;
-  });
+function preferClaim(a: Claim, b: Claim): number {
+  const x = a.assertedAt;
+  const y = b.assertedAt;
+  if (x !== null && y === null) return -1;
+  if (x === null && y !== null) return 1;
+  if (x !== null && y !== null && x.getTime() !== y.getTime()) return y.getTime() - x.getTime();
+  return a.by < b.by ? -1 : a.by > b.by ? 1 : 0;
 }
 
-/** One step along the chain, honouring the knowledge instant if there is one. */
-function step(id: string, graph: SupersessionGraph, knownAsOf: Date | null): string | null {
-  const candidates = graph.claims.get(id);
-  if (!candidates || candidates.length === 0) return null;
-
-  // An edge with no recorded assertion time applies unconditionally. That is the inverse of
-  // the rule for a document with no recorded write time, and deliberately so: both fail
-  // closed. Ignoring an undated edge would serve a memory the corpus marks as stale, while
-  // hiding an undated document would silently empty results for corpora predating the record.
+/**
+ * The claims on `id` that exist at the knowledge instant, the preferred one first.
+ *
+ * An edge with no recorded assertion time applies unconditionally. That is the inverse of the
+ * rule for a document with no recorded write time, and deliberately so: both fail closed.
+ * Ignoring an undated edge would serve a memory the corpus marks as stale, while hiding an
+ * undated document would silently empty results for corpora predating the record.
+ */
+function claimsOn(id: string, graph: SupersessionGraph, knownAsOf: Date | null): string[] {
+  const candidates = graph.claims.get(id) ?? [];
   const eligible =
     knownAsOf === null
       ? candidates
       : candidates.filter(
           (c) => c.assertedAt === null || c.assertedAt.getTime() <= knownAsOf.getTime(),
         );
-
-  if (eligible.length === 0) return null;
-  return pickClaim(eligible).by;
+  return [...eligible].sort(preferClaim).map((c) => c.by);
 }
 
 /**
- * Terminal successor of `id`, or null when it has none.
+ * Whether the window of document `id` holds at `at` (section 9.3). A window that cannot be read,
+ * or is empty, holds at every instant, so the edges its document declares still apply
+ * (section 7.4). So does the window of a document the graph does not know.
+ */
+function windowHolds(id: string, graph: SupersessionGraph, at: Date): boolean {
+  const window = graph.windows.get(id);
+  if (window === undefined || window.invalid !== null) return true;
+  const t = at.getTime();
+  return (
+    (window.validFrom === null || window.validFrom.getTime() <= t) &&
+    (window.validUntil === null || t <= window.validUntil.getTime())
+  );
+}
+
+/**
+ * The successor that replaces `id`, or null when none does.
  *
- * The filter is applied per STEP rather than to the final answer. In a chain a -> b -> c where
- * only the first edge predates the knowledge instant, the answer is `b`. Gating the terminal
+ * With `at`, the successor window rule of section 9.3: a successor replaces `id` only while its
+ * own window holds at `at`. The chain of preferred claims is followed through every member,
+ * whatever its window, and the DEEPEST member whose window holds is the answer, or for a cycle
+ * the first one in walk order. When no member of that chain holds, every other claimant reachable
+ * from `id` is searched, breadth first, and the deepest one whose window holds is the answer,
+ * preferred claims first among equals. Without `at`, every window holds, which is the 1.0 rule:
+ * the chain's terminal successor, or for a cycle the direct successor.
+ *
+ * The knowledge instant filters edges per STEP rather than the final answer. In a chain
+ * a -> b -> c where only the first edge predates it, the answer is `b`. Gating the terminal
  * successor instead would answer `c`, a document that had not yet superseded anything.
- *
- * A cycle cannot loop: the walk stops on the first revisit and the cycle member resolves to its
- * direct successor.
  */
 export function terminalSuccessor(
   id: string,
   graph: SupersessionGraph,
   knownAsOf: Date | null = null,
+  at: Date | null = null,
 ): string | null {
-  const first = step(id, graph, knownAsOf);
-  if (first === null) return null;
+  const holds = (member: string) => at === null || windowHolds(member, graph, at);
 
-  const seen = new Set<string>([id, first]);
-  let current = first;
-  for (;;) {
-    const next = step(current, graph, knownAsOf);
-    if (next === null) return current;
-    if (seen.has(next)) return first; // cycle: fall back to the direct successor
+  const chain: string[] = [];
+  const seen = new Set<string>([id]);
+  let cycle = false;
+  for (let current = id; ; ) {
+    const next = claimsOn(current, graph, knownAsOf)[0];
+    if (next === undefined) break;
+    if (seen.has(next)) {
+      cycle = true;
+      break;
+    }
+    chain.push(next);
     seen.add(next);
     current = next;
   }
+
+  const order = cycle ? chain : [...chain].reverse();
+  const member = order.find(holds);
+  if (member !== undefined) return member;
+
+  // No member of the followed chain holds. Another claimant may (fan-in, section 9.3).
+  const visited = new Set<string>([id]);
+  let frontier = [id];
+  let deepest: string | null = null;
+  while (frontier.length > 0) {
+    const following: string[] = [];
+    let found: string | null = null;
+    for (const node of frontier) {
+      for (const claimant of claimsOn(node, graph, knownAsOf)) {
+        if (visited.has(claimant)) continue;
+        visited.add(claimant);
+        following.push(claimant);
+        if (found === null && holds(claimant)) found = claimant;
+      }
+    }
+    if (found !== null) deepest = found;
+    frontier = following;
+  }
+  return deepest;
 }
 
 /* ------------------------------------------------------------------ *
@@ -553,7 +720,7 @@ export function evaluate(
     };
   }
 
-  const successor = terminalSuccessor(document.id, graph, knownAsOf);
+  const successor = terminalSuccessor(document.id, graph, knownAsOf, at);
   if (successor !== null) {
     return {
       verdict: "superseded",
@@ -619,6 +786,7 @@ export function isCurrent(verdict: Verdict): boolean {
   return !NOT_CURRENT.has(verdict);
 }
 
+/** A bound or a clock reading in UTC, to the millisecond, since a bound may be an instant. */
 function iso(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  return date.toISOString();
 }
